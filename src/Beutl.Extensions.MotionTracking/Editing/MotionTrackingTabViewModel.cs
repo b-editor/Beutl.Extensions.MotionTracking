@@ -44,6 +44,25 @@ public enum KeyframeDensity
     Few,
 }
 
+/// <summary>How a tracking run went.</summary>
+/// <param name="Reached">The last frame tracked; the start frame when nothing was.</param>
+/// <param name="TrackerReached">The last frame each tracker was found in, by tracker.</param>
+/// <param name="Stops">Why each tracker stopped before the last frame, by tracker, or null when the run was stopped or failed.</param>
+/// <param name="Error">Why the run failed, or null.</param>
+/// <param name="Message">What the tab shows about it.</param>
+internal sealed record TrackingReport(
+    TrackerViewModel[] Trackers,
+    long Start,
+    long Last,
+    long Reached,
+    long[] TrackerReached,
+    TrackStatus?[]? Stops,
+    string? Error,
+    string Message)
+{
+    public bool WasStopped => Stops == null && Error == null;
+}
+
 /// <summary>
 /// The "モーショントラッキング" tool tab: trackers placed on the frames of one element, the tracking runs that follow
 /// them through the video, and applying the result as keyframes. Everything happens on the UI thread except the
@@ -55,10 +74,6 @@ public sealed class MotionTrackingTabViewModel : IToolContext
     private const string NoSourceMessage = "追跡する動画をタイムラインで選択してください。";
     private const string MissingSourceMessage = "追跡元の要素が削除されました。";
     private const string NoFrameHere = "再生ヘッドが追跡元の範囲の外にあります";
-
-    // Measured on real footage: below the first, a tracker slides along an edge or loses a flat area at once.
-    private const float WeakFeature = 1.5f;
-    private const float GoodFeature = 8f;
 
     // How often the picture follows a running track. The samples are drawn as they come in.
     private static readonly TimeSpan s_displayInterval = TimeSpan.FromMilliseconds(80);
@@ -89,6 +104,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
     private Element? _boundSource;
     private Element? _boundTarget;
     private SourceFrameReader? _reader;
+    private Task<SourceFrameReader>? _opening;
     private bool _readerStale = true;
     private long? _requestedFrame;
     private Task? _pump;
@@ -108,6 +124,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
     // Results of a running track on their way to the UI thread.
     private readonly ConcurrentQueue<(long Frame, TrackResult?[] Results)> _results = new();
     private TrackerViewModel[] _runningTrackers = [];
+    private long[] _runReached = [];
     private long _runFirstFrame;
     private long _runLastFrame;
     private int _flushPosted;
@@ -323,22 +340,35 @@ public sealed class MotionTrackingTabViewModel : IToolContext
 
     public void RemoveSelectedTracker()
     {
-        if (SelectedTracker.Value is not { } tracker || IsTracking.Value)
+        if (SelectedTracker.Value is { } tracker)
+            RemoveTracker(tracker);
+    }
+
+    public void RemoveTracker(TrackerViewModel tracker)
+    {
+        int index = Trackers.IndexOf(tracker);
+        if (index < 0 || IsTracking.Value)
             return;
 
-        int index = Trackers.IndexOf(tracker);
         Trackers.RemoveAt(index);
-        SelectedTracker.Value = Trackers.Count == 0 ? null : Trackers[Math.Min(index, Trackers.Count - 1)];
+        if (ReferenceEquals(SelectedTracker.Value, tracker))
+            SelectedTracker.Value = Trackers.Count == 0 ? null : Trackers[Math.Min(index, Trackers.Count - 1)];
         NotifyOverlay();
     }
 
     /// <summary>Clears samples of the selected tracker. It stays where it is now.</summary>
     public void ClearSamples(ClearRange range)
     {
-        if (SelectedTracker.Value is not { } tracker || IsTracking.Value)
+        if (SelectedTracker.Value is { } tracker)
+            ClearSamples(tracker, range, CurrentFrame.Value ?? 0);
+    }
+
+    /// <summary>Clears samples of a tracker, before or after a frame or all of them. It stays where it is in that frame.</summary>
+    public void ClearSamples(TrackerViewModel tracker, ClearRange range, long frame)
+    {
+        if (IsTracking.Value)
             return;
 
-        long frame = CurrentFrame.Value ?? 0;
         tracker.Anchor = tracker.PoseAt(frame);
         switch (range)
         {
@@ -361,14 +391,17 @@ public sealed class MotionTrackingTabViewModel : IToolContext
     /// Moves a tracker to a place in the scene, at the frame on display. A tracker that has samples gets one here: the
     /// correction to continue tracking from.
     /// </summary>
-    public void MoveTracker(TrackerViewModel tracker, double x, double y)
+    public void MoveTracker(TrackerViewModel tracker, double x, double y) => MoveTracker(tracker, x, y, DisplayFrame.Value);
+
+    /// <summary>Moves a tracker to a place in the scene at a frame of the source, or, with no frame, where it has no samples.</summary>
+    public void MoveTracker(TrackerViewModel tracker, double x, double y, long? at)
     {
         // Outside the source there is no frame for a tracked pose to go with.
-        if (IsTracking.Value || (DisplayFrame.Value == null && tracker.Samples.Count > 0))
+        if (IsTracking.Value || (at == null && tracker.Samples.Count > 0))
             return;
 
-        var pose = tracker.PoseAt(DisplayFrame.Value ?? 0) with { X = (float)x, Y = (float)y };
-        if (tracker.Samples.Count > 0 && DisplayFrame.Value is { } frame)
+        var pose = tracker.PoseAt(at ?? 0) with { X = (float)x, Y = (float)y };
+        if (tracker.Samples.Count > 0 && at is { } frame)
         {
             tracker.Samples.Set(frame, new TrackSample(pose, 1));
             tracker.NotifySamplesChanged();
@@ -415,8 +448,8 @@ public sealed class MotionTrackingTabViewModel : IToolContext
 
         FeatureStrength.Value = MeasureFeature(tracker, frame) switch
         {
-            < WeakFeature => "弱い（模様の少ない場所や直線の上では、追跡が不安定になります）",
-            < GoodFeature => "普通",
+            < FeatureFinder.Weak => "弱い（模様の少ない場所や直線の上では、追跡が不安定になります）",
+            < FeatureFinder.Good => "普通",
             _ => "良い",
         };
     }
@@ -475,11 +508,27 @@ public sealed class MotionTrackingTabViewModel : IToolContext
             return Task.CompletedTask;
         }
 
-        _run = RunTrackingAsync(trackers, start, last);
-        return _run;
+        return TrackRange(trackers, start, last) ?? Task.CompletedTask;
     }
 
-    private async Task RunTrackingAsync(TrackerViewModel[] trackers, long start, long last)
+    /// <summary>
+    /// Tracks trackers from one frame of the source to another, each from where it is in the first. Returns null when
+    /// a track is already running, there is no source, or the frames are the same or outside the source.
+    /// </summary>
+    internal Task<TrackingReport>? TrackRange(TrackerViewModel[] trackers, long start, long last)
+    {
+        if (IsTracking.Value || Source.Value == null || trackers.Length == 0 || start == last
+            || start < 0 || last < 0 || start >= FrameCount.Value || last >= FrameCount.Value)
+        {
+            return null;
+        }
+
+        Task<TrackingReport> run = RunTrackingAsync(trackers, start, last);
+        _run = run;
+        return run;
+    }
+
+    private async Task<TrackingReport> RunTrackingAsync(TrackerViewModel[] trackers, long start, long last)
     {
         using var tracking = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _tracking = tracking;
@@ -490,10 +539,11 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         _runningTrackers = trackers;
         _runFirstFrame = start;
         _runLastFrame = last;
+        _runReached = [.. trackers.Select(_ => start)];
 
         // A tracker on a weak spot can slide along it with full confidence, so its result alone says nothing is wrong.
         string[] weak = _displayLuma != null && _shownFrame == start
-            ? [.. trackers.Where(tracker => MeasureFeature(tracker, start) < WeakFeature).Select(tracker => tracker.Name.Value)]
+            ? [.. trackers.Where(tracker => MeasureFeature(tracker, start) < FeatureFinder.Weak).Select(tracker => tracker.Name.Value)]
             : [];
 
         var starts = new TrackerStart[trackers.Length];
@@ -510,6 +560,8 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         NotifyOverlay();
         long reached = start;
         string message;
+        TrackStatus?[]? stops = null;
+        string? error = null;
         try
         {
             if (_pump is { } pump)
@@ -520,6 +572,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
                 () => TrackingSession.RunAsync(reader, starts, start, last, OnTrackingUpdate, tracking.Token),
                 tracking.Token);
             reached = outcome.LastFrame;
+            stops = outcome.Stops;
             message = DescribeOutcome(trackers, outcome, start);
             if (weak.Length > 0)
                 message += $"。{string.Join("、", weak)}は模様の少ない場所にあったので、結果がずれているかもしれません";
@@ -532,14 +585,16 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         catch (Exception ex)
         {
             _logger.LogError(ex, "Tracking failed");
+            error = ex.Message;
             message = $"追跡できませんでした: {ex.Message}";
             reached = LastReported(start);
         }
 
         if (_lifetime.IsCancellationRequested)
-            return;
+            return new TrackingReport(trackers, start, last, reached, [.. _runReached], stops, error, message);
 
         FlushResults();
+        var report = new TrackingReport(trackers, start, last, reached, [.. _runReached], stops, error, message);
         _tracking = null;
         IsTracking.Value = false;
         Progress.Value = 0;
@@ -547,6 +602,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         OnPlayheadMoved();
         SeekToFrame(reached);
         RequestFrame();
+        return report;
     }
 
     private long LastReported(long start)
@@ -608,7 +664,10 @@ public sealed class MotionTrackingTabViewModel : IToolContext
             for (int i = 0; i < item.Results.Length; i++)
             {
                 if (item.Results[i] is { Status: TrackStatus.Tracked } result)
+                {
                     _runningTrackers[i].Samples.Set(frame, new TrackSample(result.Pose, result.Confidence));
+                    _runReached[i] = frame;
+                }
             }
 
             any = true;
@@ -635,10 +694,19 @@ public sealed class MotionTrackingTabViewModel : IToolContext
     }
 
     /// <summary>Writes the motion to the target as keyframes, as one edit in the history.</summary>
-    public void Apply()
+    public void Apply() => Apply(CurrentFrame.Value ?? 0);
+
+    /// <summary>
+    /// Writes the motion as keyframes, keeping the element as it is placed now at a frame of the source. Returns the
+    /// number of keyframes written, or null with the reason in <see cref="Status"/>.
+    /// </summary>
+    public int? Apply(long referenceFrame)
     {
         if (IsTracking.Value)
-            return;
+        {
+            Status.Value = "追跡中は適用できません";
+            return null;
+        }
 
         Element? element = Use.Value == MotionUse.Follow ? Target.Value : Source.Value;
         if (element == null)
@@ -646,26 +714,26 @@ public sealed class MotionTrackingTabViewModel : IToolContext
             Status.Value = Use.Value == MotionUse.Follow
                 ? "適用先の要素を設定してください"
                 : "追跡元の要素を設定してください";
-            return;
+            return null;
         }
 
         if (_scene != null && _scene.IsElementLocked(element))
         {
             Status.Value = "適用先の要素はロックされています";
-            return;
+            return null;
         }
 
         if (Use.Value == MotionUse.Follow && ReferenceEquals(element, Source.Value))
         {
             Status.Value = "適用先が追跡元と同じ要素です。別の要素を設定するか、手ブレの補正を選んでください";
-            return;
+            return null;
         }
 
         TrackerViewModel[] trackers = [.. Trackers.Where(tracker => tracker.IsActive.Value && tracker.Samples.Count > 0)];
         if (trackers.Length == 0)
         {
             Status.Value = "まだ追跡していません。先にトラッカーを追跡してください";
-            return;
+            return null;
         }
 
         MotionChannels channels = MotionChannels.None;
@@ -678,23 +746,23 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         if (channels == MotionChannels.None)
         {
             Status.Value = "位置・回転・拡大縮小のどれかをオンにしてください";
-            return;
+            return null;
         }
 
-        MotionPath? path = MotionPath.Solve([.. trackers.Select(tracker => tracker.Samples.ToPoses())], CurrentFrame.Value ?? 0);
+        MotionPath? path = MotionPath.Solve([.. trackers.Select(tracker => tracker.Samples.ToPoses())], referenceFrame);
         if (path == null)
         {
             Status.Value = trackers.Length > 1
                 ? "トラッカー同士に共通のフレームがないか、位置が近すぎます"
                 : "追跡結果がありません";
-            return;
+            return null;
         }
 
         int written = WriteKeyframes(element, path, channels);
         if (written == 0)
         {
             Status.Value = "適用先の要素と追跡結果の時間が重なっていません";
-            return;
+            return null;
         }
 
         _history?.Commit("モーショントラッキングを適用");
@@ -702,6 +770,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         Status.Value = Use.Value == MotionUse.Follow
             ? $"「{name}」に {written} 個のキーフレームを書き込みました。再生ヘッドの位置（フレーム {path.ReferenceFrame + 1}）で今の配置のままになります"
             : $"「{name}」に {written} 個のキーフレームを書き込みました";
+        return written;
     }
 
     private int WriteKeyframes(Element element, MotionPath path, MotionChannels channels)
@@ -757,19 +826,10 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         if (element == null || IsTracking.Value)
             return;
 
-        bool removed = false;
-        foreach (Drawable drawable in element.Objects.OfType<Drawable>())
-            removed |= TrackingKeyframes.Remove(drawable);
-
-        if (removed)
-        {
-            _history?.Commit("モーショントラッキングを解除");
+        if (TrackingKeyframes.Remove(element, _history))
             Status.Value = $"「{Describe(element)}」のトラッキングのキーフレームを削除しました";
-        }
         else
-        {
             Status.Value = "このトラッキングのキーフレームはまだありません";
-        }
     }
 
     private Element? SelectedElement()
@@ -904,11 +964,44 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         }
     }
 
+    /// <summary>The luma of a frame of the source, rendered like the trackers see it.</summary>
+    internal async Task<GrayImage> ReadLumaAsync(long frame, CancellationToken cancellationToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        SourceFrameReader reader = await EnsureReaderAsync();
+        using ITrackingFrame image = await reader.ReadAsync(frame, linked.Token);
+        return await Task.Run(() =>
+        {
+            var pixels = new byte[image.Width * image.Height * 4];
+            image.CopyBgra(pixels);
+            var luma = new GrayImage(image.Width, image.Height);
+            luma.LoadBgra(pixels, image.Width * 4);
+            return luma;
+        }, linked.Token);
+    }
+
+    // Frames are read for the picture, for tracking and for agents; they share one reader, opened once.
     private async Task<SourceFrameReader> EnsureReaderAsync()
     {
-        if (_reader != null && !_readerStale)
-            return _reader;
+        while (_reader == null || _readerStale)
+        {
+            Task<SourceFrameReader> opening = _opening ??= OpenReaderAsync();
+            try
+            {
+                await opening;
+            }
+            finally
+            {
+                if (ReferenceEquals(_opening, opening))
+                    _opening = null;
+            }
+        }
 
+        return _reader;
+    }
+
+    private async Task<SourceFrameReader> OpenReaderAsync()
+    {
         _reader?.Dispose();
         _reader = null;
         _readerStale = false;

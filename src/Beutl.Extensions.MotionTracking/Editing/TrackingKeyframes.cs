@@ -1,10 +1,12 @@
 using Beutl.Animation;
 using Beutl.Composition;
+using Beutl.Editor;
 using Beutl.Engine;
 using Beutl.Extensions.MotionTracking.Tracking;
 using Beutl.Graphics;
 using Beutl.Graphics.Transformation;
 using Beutl.Media;
+using Beutl.ProjectSystem;
 
 namespace Beutl.Extensions.MotionTracking.Editing;
 
@@ -133,6 +135,18 @@ internal static class TrackingKeyframes
         }
 
         return false;
+    }
+
+    /// <summary>Removes the tracking keyframes of every drawable of an element, as one edit in the history. Returns whether it had any.</summary>
+    public static bool Remove(Element element, HistoryManager? history)
+    {
+        bool removed = false;
+        foreach (Drawable drawable in element.Objects.OfType<Drawable>())
+            removed |= Remove(drawable);
+
+        if (removed)
+            history?.Commit("モーショントラッキングを解除");
+        return removed;
     }
 
     private static int SetCurve(
