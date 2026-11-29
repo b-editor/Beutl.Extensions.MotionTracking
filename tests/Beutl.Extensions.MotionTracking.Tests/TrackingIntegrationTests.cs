@@ -3,8 +3,10 @@ using Avalonia.Headless.NUnit;
 using Beutl.Animation;
 using Beutl.Composition;
 using Beutl.Extensions.MotionTracking.Editing;
+using Beutl.Extensions.MotionTracking.Properties;
 using Beutl.Extensions.MotionTracking.Tracking;
 using Beutl.Graphics;
+using Beutl.Graphics.Shapes;
 using Beutl.Graphics.Transformation;
 using Beutl.Media;
 using Beutl.ProjectSystem;
@@ -12,6 +14,7 @@ using Beutl.ProjectSystem;
 namespace Beutl.Extensions.MotionTracking.Tests;
 
 // Runs the tab against scenes rendered by Beutl's own pipeline: what the trackers see is what a video element would give.
+[SetUICulture("ja-JP")]
 public class TrackingIntegrationTests
 {
     private const float CenterX = EditorFixture.Width / 2f;
@@ -47,6 +50,22 @@ public class TrackingIntegrationTests
 
         Assert.That(tab.CurrentFrame.Value, Is.EqualTo(30), "The playhead goes to where the track ended.");
         Assert.That(tab.Status.Value, Does.Contain("30 フレーム"));
+    }
+
+    [AvaloniaTest]
+    public async Task FollowsAMovingVideoThroughTheRenderer()
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        Element source = f.AddMovingVideo(2, -1, 20);
+        var tab = f.OpenTab(source);
+        TrackerViewModel tracker = tab.Trackers.Single();
+
+        await tab.TrackAsync(1);
+
+        Assert.That(tracker.Samples.Count, Is.EqualTo(21), tab.Status.Value);
+        Assert.That(tracker.PoseAt(20).X, Is.EqualTo(CenterX + 40).Within(0.25f));
+        Assert.That(tracker.PoseAt(20).Y, Is.EqualTo(CenterY - 20).Within(0.25f));
     }
 
     [AvaloniaTest]
@@ -187,7 +206,7 @@ public class TrackingIntegrationTests
         tab.Apply();
 
         var root = (TransformGroup)DrawableOf(target).Transform.Value!;
-        Assert.That(root.Children.Count(child => child.Name.Value == TrackingKeyframes.GroupName), Is.EqualTo(1));
+        Assert.That(root.Children.Count(child => child.Name.Value == Strings.MotionTracking), Is.EqualTo(1));
         Assert.That(MatrixAt(DrawableOf(target), 10).M31, Is.EqualTo(20).Within(0.3f), "The motion is not applied twice.");
     }
 
@@ -337,6 +356,42 @@ public class TrackingIntegrationTests
     }
 
     [AvaloniaTest]
+    public async Task TextTurningAboutTheCornerOfItsBoxFollowsThePicture()
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        Element source = f.AddTurningPicture(degrees: 2f, scalePercent: 1f, frames: 20);
+
+        // Its transforms turn it about the corner of its box, which only laying the text out finds.
+        var text = new TextBlock { Text = { Value = "Beutl" }, Size = { Value = 48 }, TransformOrigin = { Value = RelativePoint.TopLeft } };
+        text.Fill.Value = new SolidColorBrush(Colors.White);
+        ((TransformGroup)text.Transform.Value!).Children.Add(new TranslateTransform(-80, -30));
+        Element target = f.Add(text, MediaTime.Zero, EditorFixture.Frame(30), layer: 1);
+        var tab = f.OpenTab(source);
+        tab.SetTarget(target);
+        tab.MoveTracker(tab.Trackers.Single(), CenterX - 120, CenterY);
+        tab.AddTracker(CenterX + 120, CenterY);
+        await tab.TrackAsync(1);
+        f.Clock.Seek(EditorFixture.Frame(0));
+        tab.UseRotation.Value = true;
+        tab.UseScale.Value = true;
+
+        tab.Apply();
+
+        // Like everything in the picture, it turns and grows about the middle of the frame.
+        Assert.That(GroupOf(target), Is.Not.Null, tab.Status.Value);
+        source.IsEnabled.Value = false;
+        using Bitmap first = HeadlessScene.Render(f.Scene, EditorFixture.Frame(0));
+        using Bitmap last = HeadlessScene.Render(f.Scene, EditorFixture.Frame(20));
+        (double X, double Y) start = HeadlessScene.FindBright(first)!.Value;
+        (double X, double Y) end = HeadlessScene.FindBright(last)!.Value;
+        Matrix turn = MatrixAt(DrawableOf(source), 20);
+        double x = start.X - CenterX, y = start.Y - CenterY;
+        Assert.That(end.X, Is.EqualTo(CenterX + x * turn.M11 + y * turn.M21).Within(1.5));
+        Assert.That(end.Y, Is.EqualTo(CenterY + x * turn.M12 + y * turn.M22).Within(1.5));
+    }
+
+    [AvaloniaTest]
     public async Task StabilizingHoldsThePictureStill()
     {
         HeadlessScene.EnsureAvailable();
@@ -349,6 +404,29 @@ public class TrackingIntegrationTests
 
         tab.Apply();
 
+        using Bitmap first = HeadlessScene.Render(f.Scene, EditorFixture.Frame(0));
+        using Bitmap later = HeadlessScene.Render(f.Scene, EditorFixture.Frame(20));
+        double difference = HeadlessScene.Difference(first, later, EditorFixture.Width / 2 - 40, EditorFixture.Height / 2 - 40, 80, 80);
+        Assert.That(difference, Is.LessThan(2), "The tracked area does not move from frame to frame.");
+    }
+
+    [AvaloniaTest]
+    public async Task StabilizingAVideoHoldsItStill()
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        Element source = f.AddMovingVideo(3, -2, 20);
+
+        // With its transform origin at a corner, applying has to open the video to measure it.
+        DrawableOf(source).TransformOrigin.Value = RelativePoint.TopLeft;
+        var tab = f.OpenTab(source);
+        await tab.TrackAsync(1);
+        tab.Use.Value = MotionUse.Lock;
+        f.Clock.Seek(EditorFixture.Frame(0));
+
+        tab.Apply();
+
+        Assert.That(GroupOf(source), Is.Not.Null, tab.Status.Value);
         using Bitmap first = HeadlessScene.Render(f.Scene, EditorFixture.Frame(0));
         using Bitmap later = HeadlessScene.Render(f.Scene, EditorFixture.Frame(20));
         double difference = HeadlessScene.Difference(first, later, EditorFixture.Width / 2 - 40, EditorFixture.Height / 2 - 40, 80, 80);

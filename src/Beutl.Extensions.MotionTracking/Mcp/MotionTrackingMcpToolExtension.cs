@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using Beutl.Editor;
 using Beutl.Extensibility;
 using Beutl.Extensions.MotionTracking.Editing;
+using Beutl.Extensions.MotionTracking.Properties;
 using Beutl.Extensions.MotionTracking.Tracking;
 using Beutl.Graphics;
 using Beutl.Logging;
@@ -33,7 +34,7 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
 
     public override string Name => "Motion tracking MCP tools";
 
-    public override string DisplayName => "モーショントラッキング MCP ツール";
+    public override string DisplayName => Strings.McpToolsName;
 
     public override IReadOnlyList<McpToolDefinition> Tools { get; } = CreateTools();
 

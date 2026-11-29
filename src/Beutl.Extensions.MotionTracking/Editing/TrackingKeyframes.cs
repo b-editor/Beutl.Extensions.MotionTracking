@@ -1,11 +1,14 @@
+using System.Globalization;
 using Beutl.Animation;
 using Beutl.Composition;
 using Beutl.Editor;
 using Beutl.Engine;
+using Beutl.Extensions.MotionTracking.Properties;
 using Beutl.Extensions.MotionTracking.Tracking;
 using Beutl.Graphics;
 using Beutl.Graphics.Transformation;
 using Beutl.Media;
+using Beutl.Media.Decoding;
 using Beutl.ProjectSystem;
 
 namespace Beutl.Extensions.MotionTracking.Editing;
@@ -20,7 +23,14 @@ namespace Beutl.Extensions.MotionTracking.Editing;
 /// </summary>
 internal static class TrackingKeyframes
 {
-    public const string GroupName = "モーショントラッキング";
+    // Names are saved in projects. Recognize all shipped translations and the original Japanese name so that
+    // reapplying or removing motion still finds the group after the editor's language changes.
+    private const string LegacyGroupName = "モーショントラッキング";
+    private static readonly HashSet<string> s_groupNames = new(
+        new[] { "en", "ja", "zh-CN", "ko-KR", "es" }
+            .Select(culture => Strings.ResourceManager.GetString(nameof(Strings.MotionTracking), CultureInfo.GetCultureInfo(culture))!)
+            .Append(LegacyGroupName),
+        StringComparer.Ordinal);
 
     // Below these a rotation or scale curve does nothing that could be seen.
     private const float IdentityRotation = 0.001f;
@@ -31,10 +41,11 @@ internal static class TrackingKeyframes
         => drawable.Transform.Value is TransformGroup root ? FindGroup(root) : null;
 
     private static TransformGroup? FindGroup(TransformGroup root)
-        => root.Children.OfType<TransformGroup>().FirstOrDefault(group => group.Name.Value == GroupName);
+        => root.Children.OfType<TransformGroup>().FirstOrDefault(group => s_groupNames.Contains(group.Name.Value));
 
     /// <summary>Where the transforms of the drawable rotate and scale about, in scene coordinates.</summary>
-    public static (double X, double Y) MeasurePivot(Drawable drawable, PixelSize frameSize, MediaTime time)
+    public static (double X, double Y) MeasurePivot(
+        Drawable drawable, PixelSize frameSize, MediaTime time, FontManager fonts, DecoderRegistry decoders)
     {
         var canvas = new Size(frameSize.Width, frameSize.Height);
         if (drawable.AlignmentX.Value == AlignmentX.Center
@@ -46,7 +57,9 @@ internal static class TrackingKeyframes
             return (canvas.Width / 2.0, canvas.Height / 2.0);
         }
 
-        var context = new CompositionContext(time) { TargetDomain = new Rect(default, canvas) };
+        // Text is measured with the editor's fonts, as the renderer lays it out.
+        // Video opens only through the editor's decoders.
+        var context = new CompositionContext(time) { TargetDomain = new Rect(default, canvas), Fonts = fonts, Decoders = decoders };
         using var resource = (Drawable.Resource)drawable.ToResource(context);
         Size size = resource.Measure(canvas);
         Point origin = resource.TransformOrigin.ToPixels(size);
@@ -79,7 +92,7 @@ internal static class TrackingKeyframes
         MotionChannels channels,
         float tolerance)
     {
-        var group = new TransformGroup { Name = { Value = GroupName } };
+        var group = new TransformGroup { Name = { Value = Strings.MotionTracking } };
         int count = 0;
         if (channels.HasFlag(MotionChannels.Position))
         {
@@ -145,7 +158,7 @@ internal static class TrackingKeyframes
             removed |= Remove(drawable);
 
         if (removed)
-            history?.Commit("モーショントラッキングを解除");
+            history?.Commit(Strings.RemoveHistory);
         return removed;
     }
 

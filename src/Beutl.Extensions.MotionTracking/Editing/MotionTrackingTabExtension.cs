@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Avalonia.Controls;
 using Beutl.Extensibility;
+using Beutl.Extensions.MotionTracking.Properties;
 using FluentAvalonia.UI.Controls;
 using FluentIcons.Avalonia.Fluent;
 using FluentIcons.Common;
@@ -15,9 +16,9 @@ public sealed class MotionTrackingTabExtension : ToolTabExtension
 
     public override string Name => "Motion tracking";
 
-    public override string DisplayName => "モーショントラッキング";
+    public override string DisplayName => Strings.MotionTracking;
 
-    public override string? Header => "モーショントラッキング";
+    public override string? Header => Strings.MotionTracking;
 
     public override bool CanMultiple => false;
 
@@ -27,17 +28,17 @@ public sealed class MotionTrackingTabExtension : ToolTabExtension
     // It shows the frames and places trackers on them, so it needs the room the preview has, next to which it opens.
     public override DockAnchor DefaultAnchor => DockAnchor.Player;
 
-    public override void Load()
+    public override void Load(IExtensionContext context)
     {
-        base.Load();
+        base.Load(context);
         s_loaded = this;
     }
 
-    public override void Unload()
+    public override void Unload(IExtensionContext context)
     {
         if (ReferenceEquals(s_loaded, this))
             s_loaded = null;
-        base.Unload();
+        base.Unload(context);
     }
 
     /// <summary>The open "モーショントラッキング" tab of an editor, or a new one opened there; null when it cannot be opened.</summary>
