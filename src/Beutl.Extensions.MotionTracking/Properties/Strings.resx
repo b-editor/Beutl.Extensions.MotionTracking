@@ -310,4 +310,10 @@
   <data name="SourceNotInScene" xml:space="preserve">
     <value>The source element is not in the scene.</value>
   </data>
+  <data name="ApplyWhileTrackingMessage" xml:space="preserve">
+    <value>Cannot apply while tracking</value>
+  </data>
+  <data name="McpToolsName" xml:space="preserve">
+    <value>Motion tracking MCP tools</value>
+  </data>
 </root>

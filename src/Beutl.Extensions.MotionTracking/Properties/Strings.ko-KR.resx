@@ -310,4 +310,10 @@
   <data name="SourceNotInScene" xml:space="preserve">
     <value>추적 원본 요소가 장면에 없습니다.</value>
   </data>
+  <data name="ApplyWhileTrackingMessage" xml:space="preserve">
+    <value>추적 중에는 적용할 수 없습니다</value>
+  </data>
+  <data name="McpToolsName" xml:space="preserve">
+    <value>모션 트래킹 MCP 도구</value>
+  </data>
 </root>

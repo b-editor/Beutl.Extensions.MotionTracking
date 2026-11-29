@@ -310,4 +310,10 @@
   <data name="SourceNotInScene" xml:space="preserve">
     <value>El elemento de origen no está en la escena.</value>
   </data>
+  <data name="ApplyWhileTrackingMessage" xml:space="preserve">
+    <value>No se puede aplicar mientras se realiza el seguimiento</value>
+  </data>
+  <data name="McpToolsName" xml:space="preserve">
+    <value>Herramientas MCP de seguimiento de movimiento</value>
+  </data>
 </root>

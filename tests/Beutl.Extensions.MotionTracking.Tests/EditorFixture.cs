@@ -186,6 +186,8 @@ internal sealed class EditorFixture : IDisposable
     {
         foreach (MotionTrackingTabViewModel tab in _tabs)
             tab.Dispose();
+        foreach (IToolContext tab in Context.OpenedTabs)
+            tab.Dispose();
         _historySubscription.Dispose();
         History.Dispose();
         _observer.Dispose();
@@ -239,16 +241,26 @@ internal sealed class FakeEditorContext(CoreObject obj, EditorFixture fixture) :
 
     public object? GetService(Type serviceType) => fixture.GetService(serviceType);
 
+    // Only the tabs opened through the editor, as the MCP tools do; tests that make a tab themselves keep it to themselves.
+    public List<IToolContext> OpenedTabs { get; } = [];
+
     public T? FindToolTab<T>(Func<T, bool> condition)
-        where T : IToolContext => default;
+        where T : IToolContext => OpenedTabs.OfType<T>().FirstOrDefault(condition);
 
     public T? FindToolTab<T>()
-        where T : IToolContext => default;
+        where T : IToolContext => OpenedTabs.OfType<T>().FirstOrDefault();
 
-    public bool OpenToolTab(IToolContext item) => true;
+    public bool OpenToolTab(IToolContext item)
+    {
+        if (!OpenedTabs.Contains(item))
+            OpenedTabs.Add(item);
+        return true;
+    }
 
     public void CloseToolTab(IToolContext item)
     {
+        if (OpenedTabs.Remove(item))
+            item.Dispose();
     }
 }
 

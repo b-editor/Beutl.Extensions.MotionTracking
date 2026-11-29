@@ -310,4 +310,10 @@
   <data name="SourceNotInScene" xml:space="preserve">
     <value>源元素不在场景中。</value>
   </data>
+  <data name="ApplyWhileTrackingMessage" xml:space="preserve">
+    <value>跟踪时无法应用</value>
+  </data>
+  <data name="McpToolsName" xml:space="preserve">
+    <value>运动跟踪 MCP 工具</value>
+  </data>
 </root>

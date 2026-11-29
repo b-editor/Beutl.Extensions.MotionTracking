@@ -26,6 +26,9 @@ public sealed class TrackerViewModel
         Anchor = anchor;
     }
 
+    /// <summary>Tells the tracker apart from the others, for agents that work with it through MCP.</summary>
+    public Guid Id { get; private set; } = Guid.NewGuid();
+
     public ReactivePropertySlim<string> Name { get; } = new("");
 
     public Color Color { get; }
@@ -98,6 +101,7 @@ public sealed class TrackerViewModel
 
         return new JsonObject
         {
+            ["Id"] = Id.ToString(),
             ["Name"] = Name.Value,
             ["Color"] = Color.ToString(),
             ["IsActive"] = IsActive.Value,
@@ -127,6 +131,8 @@ public sealed class TrackerViewModel
         TryGet(json, "AnchorX", out float anchorX);
         TryGet(json, "AnchorY", out float anchorY);
         var tracker = new TrackerViewModel(name, color, MinPatternHalfSize, new TrackPose(anchorX, anchorY));
+        if (TryGet(json, "Id", out string? id) && Guid.TryParse(id, out Guid parsedId))
+            tracker.Id = parsedId;
         if (TryGet(json, "IsActive", out bool isActive))
             tracker.IsActive.Value = isActive;
         if (TryGet(json, "Model", out string? model) && Enum.TryParse(model, out TrackerMotionModel parsedModel))

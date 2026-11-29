@@ -310,4 +310,10 @@
   <data name="SourceNotInScene" xml:space="preserve">
     <value>追跡元の要素がシーンにありません。</value>
   </data>
+  <data name="ApplyWhileTrackingMessage" xml:space="preserve">
+    <value>追跡中は適用できません</value>
+  </data>
+  <data name="McpToolsName" xml:space="preserve">
+    <value>モーショントラッキング MCP ツール</value>
+  </data>
 </root>
