@@ -53,6 +53,10 @@ public enum KeyframeDensity
 /// <param name="Stops">Why each tracker stopped before the last frame, by tracker, or null when the run was stopped or failed.</param>
 /// <param name="Error">Why the run failed, or null.</param>
 /// <param name="Message">What the tab shows about it.</param>
+/// <summary>What an apply wrote.</summary>
+/// <param name="ReferenceFrame">The frame where the element stays as placed: the one asked for, or the nearest that every tracker has.</param>
+internal readonly record struct ApplyResult(int Keyframes, long ReferenceFrame);
+
 internal sealed record TrackingReport(
     TrackerViewModel[] Trackers,
     long Start,
@@ -420,8 +424,10 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         if (IsTracking.Value)
             return;
 
-        tracker.PatternHalfWidth.Value = Math.Clamp(halfWidth, TrackerViewModel.MinPatternHalfSize, TrackerViewModel.MaxHalfSize);
-        tracker.PatternHalfHeight.Value = Math.Clamp(halfHeight, TrackerViewModel.MinPatternHalfSize, TrackerViewModel.MaxHalfSize);
+        // The search area holds the pattern and a margin, and has a limit of its own.
+        int maxPatternHalfSize = TrackerViewModel.MaxHalfSize - TrackerViewModel.MinSearchMargin;
+        tracker.PatternHalfWidth.Value = Math.Clamp(halfWidth, TrackerViewModel.MinPatternHalfSize, maxPatternHalfSize);
+        tracker.PatternHalfHeight.Value = Math.Clamp(halfHeight, TrackerViewModel.MinPatternHalfSize, maxPatternHalfSize);
         SetSearchSize(tracker, tracker.SearchHalfWidth.Value, tracker.SearchHalfHeight.Value);
         UpdateFeature();
     }
@@ -701,9 +707,9 @@ public sealed class MotionTrackingTabViewModel : IToolContext
 
     /// <summary>
     /// Writes the motion as keyframes, keeping the element as it is placed now at a frame of the source. Returns the
-    /// number of keyframes written, or null with the reason in <see cref="Status"/>.
+    /// number of keyframes written and the frame they keep the element at, or null with the reason in <see cref="Status"/>.
     /// </summary>
-    public int? Apply(long referenceFrame)
+    internal ApplyResult? Apply(long referenceFrame)
     {
         if (IsTracking.Value)
         {
@@ -773,7 +779,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         Status.Value = Use.Value == MotionUse.Follow
             ? string.Format(Strings.AppliedFollowFormat, name, written, path.ReferenceFrame + 1)
             : string.Format(Strings.AppliedFormat, name, written);
-        return written;
+        return new ApplyResult(written, path.ReferenceFrame);
     }
 
     private int WriteKeyframes(Element element, MotionPath path, MotionChannels channels)

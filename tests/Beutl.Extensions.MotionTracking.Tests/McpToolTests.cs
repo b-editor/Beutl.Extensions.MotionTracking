@@ -294,6 +294,40 @@ public class McpToolTests
     }
 
     [AvaloniaTest]
+    public async Task TheLargestPatternLeavesRoomForTheSearchArea()
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        Element source = f.AddMovingPicture(1, 0, 10);
+        JsonElement state = await Call(f, "motion_tracking_set_source", new { elementId = source.Id.Value });
+        Guid id = state.GetProperty("trackers")[0].GetProperty("trackerId").GetGuid();
+
+        JsonElement changed = await Call(f, "motion_tracking_set_tracker", new { trackerId = id, patternWidth = 4096, patternHeight = 4096 });
+
+        JsonElement tracker = changed.GetProperty("tracker");
+        Assert.That(tracker.GetProperty("patternWidth").GetInt32(), Is.EqualTo(4088));
+        Assert.That(tracker.GetProperty("searchWidth").GetInt32(), Is.EqualTo(4096));
+    }
+
+    [AvaloniaTest]
+    public async Task TheReportedReferenceFrameIsTheOneTheKeyframesKeep()
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        Element source = f.AddMovingPicture(1, 0, 30);
+        Element target = f.AddMarker(EditorFixture.Frame(40));
+        JsonElement state = await Call(f, "motion_tracking_set_source", new { elementId = source.Id.Value });
+        Guid id = state.GetProperty("trackers")[0].GetProperty("trackerId").GetGuid();
+        await Call(f, "motion_tracking_set_tracker", new { trackerId = id, frame = 20, x = CenterX + 20, y = CenterY });
+        await Call(f, "motion_tracking_track", new { fromFrame = 20, toFrame = 30 });
+
+        // Frame 10 has no sample, so the motion is anchored at the nearest frame that has one.
+        JsonElement applied = await Call(f, "motion_tracking_apply", new { mode = "follow", targetElementId = target.Id.Value, referenceFrame = 10 });
+
+        Assert.That(applied.GetProperty("referenceFrame").GetInt64(), Is.EqualTo(20));
+    }
+
+    [AvaloniaTest]
     public async Task FramesOutsideTheSourceAreRefused()
     {
         using var f = new EditorFixture();

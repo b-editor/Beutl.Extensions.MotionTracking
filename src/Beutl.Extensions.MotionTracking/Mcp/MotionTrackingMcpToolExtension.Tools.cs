@@ -12,8 +12,8 @@ public sealed partial class MotionTrackingMcpToolExtension
     private const string TrackerSettings = """
         "name":{"type":"string","minLength":1},
         "isActive":{"type":"boolean","description":"Whether the tracker takes part in tracking and applying."},
-        "patternWidth":{"type":"integer","minimum":6,"maximum":4096,"description":"Width in pixels of the pattern the tracker follows."},
-        "patternHeight":{"type":"integer","minimum":6,"maximum":4096},
+        "patternWidth":{"type":"integer","minimum":6,"maximum":4088,"description":"Width in pixels of the pattern the tracker follows."},
+        "patternHeight":{"type":"integer","minimum":6,"maximum":4088},
         "searchWidth":{"type":"integer","minimum":6,"maximum":4096,"description":"Width in pixels of the area searched in the next frame. Widen it for fast motion; it always holds the pattern."},
         "searchHeight":{"type":"integer","minimum":6,"maximum":4096},
         "trackRotationAndScale":{"type":"boolean","description":"Also follow the pattern's rotation and scale (default true). Off follows only the position."},

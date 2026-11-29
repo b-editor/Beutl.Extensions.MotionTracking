@@ -118,7 +118,7 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
         int halfWidth = Math.Clamp(ToHalf(GetInt(args, "patternWidth")) ?? selected?.PatternHalfWidth.Value ?? defaultHalf, TrackerViewModel.MinPatternHalfSize, 256);
         int halfHeight = Math.Clamp(ToHalf(GetInt(args, "patternHeight")) ?? selected?.PatternHalfHeight.Value ?? defaultHalf, TrackerViewModel.MinPatternHalfSize, 256);
         int count = Math.Clamp(GetInt(args, "count") ?? 8, 1, 50);
-        int minDistance = (int)Math.Round(Math.Max(GetDouble(args, "minDistance") ?? 2 * Math.Max(halfWidth, halfHeight), 0));
+        double minDistance = Math.Max(GetDouble(args, "minDistance") ?? 2 * Math.Max(halfWidth, halfHeight), 0);
 
         GrayImage luma = await tab.ReadLumaAsync(frame, cancellationToken);
         int left = 0, top = 0, right = luma.Width - 1, bottom = luma.Height - 1;
@@ -215,11 +215,14 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
         TrackPose at = tracker.PoseAt(measured);
         int halfWidth = Math.Min(tracker.PatternHalfWidth.Value, 256);
         int halfHeight = Math.Min(tracker.PatternHalfHeight.Value, 256);
+
+        // The tracker can be moved in the tab while the frame renders; report it as it was measured.
+        object described = DescribeTracker(tracker, measured, includeSamples: false, step: 1);
         GrayImage luma = await tab.ReadLumaAsync(measured, cancellationToken);
         float strength = PatchTracker.MeasureFeature(luma, at.X - 0.5f, at.Y - 0.5f, halfWidth, halfHeight);
         return Json(new
         {
-            tracker = DescribeTracker(tracker, measured, includeSamples: false, step: 1),
+            tracker = described,
             featureStrength = new
             {
                 frame = measured,
@@ -349,7 +352,7 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
         if (density is { } value)
             tab.Density.Value = value;
 
-        if (tab.Apply(reference) is not { } written)
+        if (tab.Apply(reference) is not { } applied)
             throw new ToolException(tab.Status.Value ?? "The motion could not be applied.");
 
         Element element = (use == MotionUse.Follow ? tab.Target.Value : tab.Source.Value)!;
@@ -357,12 +360,12 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
         {
             elementId = element.Id.Value,
             mode = GetString(args, "mode") ?? "follow",
-            referenceFrame = reference,
+            referenceFrame = applied.ReferenceFrame,
             position = tab.UsePosition.Value,
             rotation = tab.UseRotation.Value,
             scale = tab.UseScale.Value,
             smoothRadius = tab.SmoothRadius.Value,
-            keyframesWritten = written,
+            keyframesWritten = applied.Keyframes,
             message = tab.Status.Value,
         });
     }

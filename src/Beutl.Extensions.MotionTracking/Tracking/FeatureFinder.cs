@@ -34,7 +34,7 @@ internal static class FeatureFinder
         int halfWidth,
         int halfHeight,
         int count,
-        int minDistance)
+        double minDistance)
     {
         int width = image.Width;
         int height = image.Height;
@@ -128,7 +128,7 @@ internal static class FeatureFinder
         });
 
         // The best of each cell, then the strongest of those that keep their distance.
-        int cell = Math.Max(minDistance / 2, 1);
+        int cell = Math.Max((int)(minDistance / 2), 1);
         var cellBest = new List<FeatureCandidate>();
         for (int cy = 0; cy < centreRows; cy += cell)
         {
@@ -156,7 +156,7 @@ internal static class FeatureFinder
 
         cellBest.Sort((a, b) => b.Strength.CompareTo(a.Strength));
         var chosen = new List<FeatureCandidate>(count);
-        long distance2 = (long)minDistance * minDistance;
+        double distance2 = minDistance * minDistance;
         foreach (FeatureCandidate candidate in cellBest)
         {
             if (chosen.Count >= count)
