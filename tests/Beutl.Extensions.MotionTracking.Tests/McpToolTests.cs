@@ -98,7 +98,7 @@ public class McpToolTests
         Assert.That(unknown, Does.Contain("No element"));
 
         var empty = new Element { Length = { Value = EditorFixture.Frame(10) } };
-        f.Scene.AddChild(empty);
+        f.Scene.AddChild(empty, ElementOverlapHandling.Auto, true);
         Assert.That(await CallFailing(f, "motion_tracking_set_source", new { elementId = empty.Id.Value }), Does.Contain("nothing to draw"));
     }
 

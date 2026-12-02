@@ -52,7 +52,7 @@ internal sealed class SourceFrameReader : ITrackingFrameSource, IDisposable
         => (int)Math.Clamp(BackwardBufferBytes / Math.Max(_size.Width * _size.Height * 4L, 1), 2, MaxBackwardFrames);
 
     /// <summary>Reads what the copy is made from. Call on the thread that owns the scene.</summary>
-    public static SourceCapture Capture(Scene scene, Element source, FontManager fonts, DecoderRegistry decoders)
+    public static SourceCapture Capture(Scene scene, Element source, Rational rate, FontManager fonts, DecoderRegistry decoders)
     {
         JsonObject json = CoreSerializer.SerializeToJsonObject(scene, new CoreSerializerOptions
         {
@@ -60,14 +60,11 @@ internal sealed class SourceFrameReader : ITrackingFrameSource, IDisposable
             Mode = CoreSerializationMode.EmbedReferencedObjects,
         });
 
-        // A project of its own gives the copy the same frame rate and settings, apart from the open project.
+        // A project of its own gives the copy the same variables, apart from the open project. The scene keeps its own
+        // frame rate and audio settings.
         var project = new Project();
-        Rational rate = scene.FindHierarchicalParent<Project>().GetFrameRate();
-        project.FrameRate.Value = rate;
         if (scene.FindHierarchicalParent<Project>() is { } original)
         {
-            project.SampleRate.Value = original.SampleRate.Value;
-            project.ChannelLayout.Value = original.ChannelLayout.Value;
             foreach ((string key, string value) in original.Variables.Value)
                 project.Variables.Value[key] = value;
         }
@@ -91,7 +88,7 @@ internal sealed class SourceFrameReader : ITrackingFrameSource, IDisposable
         capture.Project.Items.Add(scene);
 
         // An application of its own keeps the copy's expressions from reaching the open project.
-        _ = new BeutlApplication { Project = { Value = capture.Project } };
+        _ = new BeutlApplication { Projects = { capture.Project } };
 
         Isolate(scene, capture.SourceId);
         return new SourceFrameReader(scene, capture.Start, capture.Rate, capture.Fonts, capture.Decoders);

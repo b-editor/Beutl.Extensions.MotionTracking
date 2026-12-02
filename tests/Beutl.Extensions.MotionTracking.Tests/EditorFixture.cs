@@ -60,12 +60,12 @@ internal sealed class EditorFixture : IDisposable
 
     public EditorFixture()
     {
-        Scene = new Scene(Width, Height, "Fixture");
+        Scene = new Scene(Width, Height, "Fixture") { FrameRate = { Value = new Rational(30) } };
 
         // Rooted like an open project: animations only count from the start of their element inside a hierarchy.
-        var project = new Project { FrameRate = { Value = new Rational(30) } };
+        var project = new Project();
         project.Items.Add(Scene);
-        _application = new BeutlApplication { Project = { Value = project } };
+        _application = new BeutlApplication { Projects = { project } };
         var sequence = new OperationSequenceGenerator();
         _observer = new CoreObjectOperationObserver(null, Scene, sequence);
         History = new HistoryManager(sequence);
@@ -101,7 +101,7 @@ internal sealed class EditorFixture : IDisposable
     {
         var element = new Element { Start = { Value = start }, Length = { Value = length }, ZIndex = { Value = layer } };
         element.AddObject(obj);
-        Scene.AddChild(element);
+        Scene.AddChild(element, ElementOverlapHandling.Auto, true);
         return element;
     }
 
@@ -191,7 +191,7 @@ internal sealed class EditorFixture : IDisposable
         _historySubscription.Dispose();
         History.Dispose();
         _observer.Dispose();
-        _application.Project.Value = null;
+        _application.Projects.Clear();
 
         // The decoder reads an animated PNG whole when it opens it, so nothing holds the files any more.
         foreach (string file in _files)
