@@ -566,7 +566,7 @@ public class TrackingIntegrationTests
         Assert.That(tab.Source.Value, Is.Null);
         Assert.That(tab.SourceMessage.Value, Does.Contain("削除"));
 
-        f.Scene.AddChild(source);
+        f.Scene.AddChild(source, ElementOverlapHandling.Auto, true);
         Assert.That(tab.Source.Value, Is.SameAs(source));
         Assert.That(tab.SourceMessage.Value, Is.Null);
     }
@@ -694,6 +694,79 @@ public class TrackingIntegrationTests
         restored.ReadFromJson(JsonNode.Parse(json.ToJsonString())!.AsObject());
 
         Assert.That(restored.Trackers.Single().Samples.Frames, Is.EqualTo(new long[] { 15 }));
+    }
+
+    [AvaloniaTest]
+    public async Task TracksInTheFrameRateOfTheScene()
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        f.Scene.FrameRate.Value = new Rational(60);
+        Element source = f.AddMovingPicture(2, -1, 10);
+        var tab = f.OpenTab(source);
+        TrackerViewModel tracker = tab.Trackers.Single();
+        Assert.That(tab.FrameCount.Value, Is.EqualTo(22));
+
+        await tab.TrackAsync(1);
+
+        // A frame at 60 fps shows half the movement of one at 30.
+        Assert.That(tracker.Samples.Count, Is.EqualTo(22), tab.Status.Value);
+        Assert.That(tracker.PoseAt(15).X, Is.EqualTo(CenterX + 15).Within(0.25f));
+        Assert.That(tracker.PoseAt(15).Y, Is.EqualTo(CenterY - 7.5f).Within(0.25f));
+        Assert.That(f.Clock.CurrentTime.Value, Is.EqualTo(MediaTime.FromFrames(21, new Rational(60))));
+    }
+
+    [AvaloniaTest]
+    public void SamplesKeepTheirTimesWhenTheFrameRateChanges()
+    {
+        using var f = new EditorFixture();
+        Element source = f.AddMovingPicture(1, 0, 10);
+        var tab = f.OpenTab(source);
+        TrackerViewModel tracker = tab.Trackers.Single();
+        tracker.Samples.Set(3, new TrackSample(new TrackPose(1, 2), 1));
+        tracker.Samples.Set(4, new TrackSample(new TrackPose(5, 6), 0.8f));
+        f.Clock.Seek(EditorFixture.Frame(4));
+        f.History.Commit("setup");
+
+        // As the scene settings change it: one step in the history.
+        f.Scene.FrameRate.Value = new Rational(60);
+        f.History.Commit("frame rate");
+
+        Assert.That(tracker.Samples.Frames, Is.EqualTo(new long[] { 6, 8 }));
+        Assert.That(tracker.SampleCount.Value, Is.EqualTo(2));
+        Assert.That(tab.FrameCount.Value, Is.EqualTo(22));
+        Assert.That(tab.CurrentFrame.Value, Is.EqualTo(8));
+        var json = new JsonObject();
+        tab.WriteToJson(json);
+        Assert.That((long)json["FrameRateNumerator"]!, Is.EqualTo(60));
+
+        f.History.Undo();
+
+        Assert.That(tracker.Samples.Frames, Is.EqualTo(new long[] { 3, 4 }));
+        Assert.That(tab.FrameCount.Value, Is.EqualTo(11));
+        Assert.That(tab.CurrentFrame.Value, Is.EqualTo(4));
+    }
+
+    [AvaloniaTest]
+    public async Task ATrackEndsInTheFrameRateItStartedIn()
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        Element source = f.AddMovingPicture(1, 0, 10);
+        var tab = f.OpenTab(source);
+        TrackerViewModel tracker = tab.Trackers.Single();
+
+        Task<TrackingReport> run = tab.TrackRange([tracker], 0, 10)!;
+        f.Scene.FrameRate.Value = new Rational(60);
+        Assert.That(tab.Rate, Is.EqualTo(new Rational(30)));
+        TrackingReport report = await run;
+
+        Assert.That(report.Reached, Is.EqualTo(10), report.Message);
+        Assert.That(tab.Rate, Is.EqualTo(new Rational(60)));
+        Assert.That(tracker.Samples.Frames, Is.EqualTo(Enumerable.Range(0, 11).Select(frame => frame * 2L)));
+        Assert.That(tracker.PoseAt(20).X, Is.EqualTo(CenterX + 10).Within(0.25f));
+        Assert.That(tab.FrameCount.Value, Is.EqualTo(22));
+        Assert.That(tab.CurrentFrame.Value, Is.EqualTo(20));
     }
 
     [AvaloniaTest]

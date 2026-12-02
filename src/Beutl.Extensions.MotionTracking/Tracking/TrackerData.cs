@@ -24,6 +24,15 @@ public sealed class TrackSamples
 
     public void Clear() => _samples.Clear();
 
+    // Moves each sample to the frame the function gives for its own. Of samples that land on one frame, the last stays.
+    public void Remap(Func<long, long> frameOf)
+    {
+        KeyValuePair<long, TrackSample>[] samples = [.. _samples];
+        _samples.Clear();
+        foreach ((long frame, TrackSample sample) in samples)
+            _samples[frameOf(frame)] = sample;
+    }
+
     /// <summary>Removes the samples between two frames, inclusive.</summary>
     public void RemoveRange(long first, long last)
     {

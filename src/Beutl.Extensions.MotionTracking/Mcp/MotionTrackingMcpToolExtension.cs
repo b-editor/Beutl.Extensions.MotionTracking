@@ -385,7 +385,7 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
     {
         Element? source = tab.Source.Value;
         Element? target = tab.Target.Value;
-        Rational rate = source?.FindHierarchicalParent<Project>()?.GetFrameRate() ?? new Rational(30);
+        Rational rate = tab.Rate;
         long? playhead = tab.CurrentFrame.Value;
         return new
         {

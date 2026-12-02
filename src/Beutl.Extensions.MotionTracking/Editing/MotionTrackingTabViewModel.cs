@@ -101,6 +101,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
     private readonly IPreviewPlayer? _player;
     private readonly HistoryManager? _history;
     private readonly IDisposable? _clockSubscription;
+    private readonly IDisposable? _frameRateSubscription;
     private readonly IDisposable? _selectedSubscription;
     private readonly IDisposable? _trackerSubscription;
     private readonly CancellationTokenSource _lifetime = new();
@@ -142,10 +143,12 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         _clock = services.GetService(typeof(IEditorClock)) as IEditorClock;
         _player = services.GetService(typeof(IPreviewPlayer)) as IPreviewPlayer;
         _history = services.GetService(typeof(HistoryManager)) as HistoryManager;
+        Rate = _scene.GetFrameRate();
         if (_scene != null)
             _scene.Children.CollectionChanged += OnSceneChildrenChanged;
 
         _clockSubscription = _clock?.CurrentTime.Subscribe(_ => OnPlayheadMoved());
+        _frameRateSubscription = _scene?.FrameRate.GetObservable().Subscribe(_ => FollowSceneFrameRate());
         _selectedSubscription = IsSelected.Subscribe(selected =>
         {
             if (selected)
@@ -230,7 +233,8 @@ public sealed class MotionTrackingTabViewModel : IToolContext
 
     public ReactivePropertySlim<KeyframeDensity> Density { get; } = new(KeyframeDensity.Precise);
 
-    private Rational Rate => _scene?.FindHierarchicalParent<Project>().GetFrameRate() ?? new Rational(30);
+    // The rate the tab's frames count in. It follows the scene's, but a running track keeps the one it started with.
+    internal Rational Rate { get; private set; }
 
     /// <summary>The tracker in a frame, for drawing: its pose, and whether it was actually found there.</summary>
     public (TrackPose Pose, bool IsInFrame) PoseForDisplay(TrackerViewModel tracker)
@@ -610,6 +614,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         Status.Value = message;
         OnPlayheadMoved();
         SeekToFrame(reached);
+        FollowSceneFrameRate();
         RequestFrame();
         return report;
     }
@@ -904,6 +909,30 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         RequestFrame();
     }
 
+    // The frame rate is a scene setting that can change, and be undone, while the tab is open. The samples move to the
+    // frames that show the same times. A running track ends in the rate it started in, and its samples move after it.
+    private void FollowSceneFrameRate()
+    {
+        Rational rate = _scene.GetFrameRate();
+        if (IsTracking.Value || rate == Rate)
+            return;
+
+        Func<long, long> convert = ConvertFrames(Rate, rate);
+        Rate = rate;
+        foreach (TrackerViewModel tracker in Trackers)
+        {
+            tracker.Samples.Remap(convert);
+            tracker.NotifySamplesChanged();
+        }
+
+        _readerStale = true;
+        UpdateRange();
+        OnPlayheadMoved();
+    }
+
+    private static Func<long, long> ConvertFrames(Rational from, Rational to)
+        => frame => MediaTime.FromFrames(frame, from).ToFrame(to, MidpointRounding.AwayFromZero);
+
     private void OnPlayheadMoved()
     {
         long? frame = null;
@@ -1018,7 +1047,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         _readerStale = false;
         _shownFrame = null;
         SourceCapture capture = SourceFrameReader.Capture(
-            _scene!, Source.Value ?? _boundSource!, _services.GetRequiredService<FontManager>(), _services.GetRequiredService<DecoderRegistry>());
+            _scene!, Source.Value ?? _boundSource!, Rate, _services.GetRequiredService<FontManager>(), _services.GetRequiredService<DecoderRegistry>());
         SourceFrameReader reader = await Task.Run(() => SourceFrameReader.Open(capture));
         if (_lifetime.IsCancellationRequested)
         {
@@ -1121,8 +1150,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
             if (TryGet(json, "FrameRateNumerator", out long numerator) && TryGet(json, "FrameRateDenominator", out long denominator)
                 && numerator > 0 && denominator > 0 && (numerator != rate.Numerator || denominator != rate.Denominator))
             {
-                var saved = new Rational(numerator, denominator);
-                convert = frame => MediaTime.FromFrames(frame, saved).ToFrame(rate, MidpointRounding.AwayFromZero);
+                convert = ConvertFrames(new Rational(numerator, denominator), rate);
             }
 
             Trackers.Clear();
@@ -1156,6 +1184,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
     {
         _lifetime.Cancel();
         _clockSubscription?.Dispose();
+        _frameRateSubscription?.Dispose();
         _selectedSubscription?.Dispose();
         _trackerSubscription?.Dispose();
         if (_scene != null)
