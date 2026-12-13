@@ -24,7 +24,7 @@ public sealed partial class MotionTrackingMcpToolExtension
     private static IReadOnlyList<McpToolDefinition> CreateTools() => Array.AsReadOnly<McpToolDefinition>(
     [
         new("motion_tracking_get_state",
-            "Reads the motion tracking tab of the selected scene editor: the source element, the trackers with their settings and how much they tracked, the apply settings and the last status. Does not open the tab." + Conventions,
+            "Reads the motion tracking tab of the scene editor the call works in (in an Agent tab turn, the thread's own editor or else another open editor of its project; in any other call, the selected one): the source element, the trackers with their settings and how much they tracked, the apply settings and the last status. Does not open the tab." + Conventions,
             Input("""
                 {"includeSamples":{"type":"boolean","default":false,"description":"Also return the tracked samples of each tracker."},
                  "sampleStep":{"type":"integer","minimum":1,"default":1,"description":"With includeSamples, return every n-th sample."},
@@ -34,7 +34,7 @@ public sealed partial class MotionTrackingMcpToolExtension
             Title = "Read motion tracking", ReadOnlyHint = true, DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false
         },
         new("motion_tracking_set_source",
-            "Opens the motion tracking tab of the selected scene editor if needed and makes an element with a picture (video, image, shape...) the one to track. Tracks are positions in the frames of one element, so choosing another element clears every tracker's samples; the same element keeps them. A tab with no trackers gets one in the middle of the frame." + Conventions,
+            "Opens the motion tracking tab of the scene editor the call works in (in an Agent tab turn, the thread's own editor or else another open editor of its project; in any other call, the selected one) if needed and makes an element with a picture (video, image, shape...) the one to track. Tracks are positions in the frames of one element, so choosing another element clears every tracker's samples; the same element keeps them. A tab with no trackers gets one in the middle of the frame." + Conventions,
             Input("""
                 {"elementId":{"type":"string","format":"uuid"}}
                 """, ["elementId"]))
