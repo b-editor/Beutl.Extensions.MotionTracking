@@ -16,7 +16,7 @@ namespace Beutl.Extensions.MotionTracking.Mcp;
 
 /// <summary>
 /// Lets AI agents track and apply motion through Beutl's MCP endpoint. The tools work on the "モーショントラッキング"
-/// tab of the selected scene editor, so what an agent does shows in the tab, stays with the layout, and can be
+/// tab of the scene editor the call works in, so what an agent does shows in the tab, stays with the layout, and can be
 /// adjusted by hand afterwards, and the other way round.
 /// </summary>
 [Export]
@@ -566,7 +566,7 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
 
     private static Element FindElement(Scene scene, Guid id)
         => scene.Children.FirstOrDefault(element => element.Id.Value == id)
-           ?? throw new ToolException($"No element with id {id} is in the scene of the selected editor.");
+           ?? throw new ToolException($"No element with id {id} is in the scene of the editor this call works in.");
 
     private static Element FindPictureElement(Scene scene, Guid id)
     {
