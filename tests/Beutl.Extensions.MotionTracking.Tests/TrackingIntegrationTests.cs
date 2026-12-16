@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Avalonia.Headless.NUnit;
 using Beutl.Animation;
 using Beutl.Composition;
+using Beutl.Engine.Expressions;
 using Beutl.Extensions.MotionTracking.Editing;
 using Beutl.Extensions.MotionTracking.Properties;
 using Beutl.Extensions.MotionTracking.Tracking;
@@ -93,6 +94,28 @@ public class TrackingIntegrationTests
         Assert.That(tracker.Samples.LastFrame, Is.EqualTo(16));
         Assert.That(tracker.PoseAt(16).X, Is.EqualTo(CenterX + 1).Within(0.25f));
         Assert.That(tab.CurrentFrame.Value, Is.EqualTo(16));
+    }
+
+    // Editing an input changes what the source shows without an edit of the source element itself.
+    [AvaloniaTest]
+    public async Task FramesShowAChangeOfASceneInputTheSourceFollows()
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        Element source = f.AddMovingPicture(0, 0, 10);
+        var holder = new SourceImage();
+        var input = new SceneInput { PropertyNames = { nameof(SourceImage.Opacity) } };
+        input.Holder.Value = holder;
+        f.Scene.Inputs.Add(input);
+        DrawableOf(source).Opacity.Expression = new ReferenceExpression<float>(holder.Id.Value, nameof(SourceImage.Opacity));
+        var tab = f.OpenTab(source);
+        GrayImage shown = await tab.ReadLumaAsync(0, CancellationToken.None);
+
+        holder.Opacity.Value = 0;
+        GrayImage hidden = await tab.ReadLumaAsync(0, CancellationToken.None);
+
+        Assert.That(shown.Pixels.Average(), Is.GreaterThan(10));
+        Assert.That(hidden.Pixels.Average(), Is.LessThan(1));
     }
 
     [AvaloniaTest]
