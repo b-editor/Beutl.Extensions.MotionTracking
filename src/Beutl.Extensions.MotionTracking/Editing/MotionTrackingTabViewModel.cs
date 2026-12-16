@@ -147,6 +147,15 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         if (_scene != null)
             _scene.Children.CollectionChanged += OnSceneChildrenChanged;
 
+        // The source can follow a scene input, whose edits do not reach the source element's own Edited.
+        if (_scene != null)
+        {
+            _scene.Inputs.Attached += OnSceneInputAttached;
+            _scene.Inputs.Detached += OnSceneInputDetached;
+            foreach (SceneInput input in _scene.Inputs)
+                input.Edited += OnSourceEdited;
+        }
+
         _clockSubscription = _clock?.CurrentTime.Subscribe(_ => OnPlayheadMoved());
         _frameRateSubscription = _scene?.FrameRate.GetObservable().Subscribe(_ => FollowSceneFrameRate());
         _selectedSubscription = IsSelected.Subscribe(selected =>
@@ -899,6 +908,18 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         OnPlayheadMoved();
     }
 
+    private void OnSceneInputAttached(SceneInput input)
+    {
+        input.Edited += OnSourceEdited;
+        OnSourceEdited(input, EventArgs.Empty);
+    }
+
+    private void OnSceneInputDetached(SceneInput input)
+    {
+        input.Edited -= OnSourceEdited;
+        OnSourceEdited(input, EventArgs.Empty);
+    }
+
     private void OnSourceEdited(object? sender, EventArgs e)
     {
         // A running track keeps its copy of the scene; the next frame shown after it uses the edited one.
@@ -1188,7 +1209,14 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         _selectedSubscription?.Dispose();
         _trackerSubscription?.Dispose();
         if (_scene != null)
+        {
             _scene.Children.CollectionChanged -= OnSceneChildrenChanged;
+            _scene.Inputs.Attached -= OnSceneInputAttached;
+            _scene.Inputs.Detached -= OnSceneInputDetached;
+            foreach (SceneInput input in _scene.Inputs)
+                input.Edited -= OnSourceEdited;
+        }
+
         if (_boundSource != null)
             _boundSource.Edited -= OnSourceEdited;
 
