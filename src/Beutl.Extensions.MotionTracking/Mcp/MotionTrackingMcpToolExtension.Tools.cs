@@ -7,7 +7,7 @@ namespace Beutl.Extensions.MotionTracking.Mcp;
 public sealed partial class MotionTrackingMcpToolExtension
 {
     private const string Conventions =
-        " Frames count from 0 at the start of the source element, whatever its place on the timeline. Positions are scene pixels from the top-left corner of the frame.";
+        " Frames count from 0 at the start of the source element, whatever its place on the timeline. Positions are scene pixels from the top-left corner of the frame. Works on a scene open in the Beutl editor: without an editor (a call to the installed MCP server without instanceId) it answers with an error.";
 
     private const string TrackerSettings = """
         "name":{"type":"string","minLength":1},
