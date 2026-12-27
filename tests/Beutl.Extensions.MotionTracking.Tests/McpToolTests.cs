@@ -57,6 +57,23 @@ public class McpToolTests
         }
     }
 
+    // The installed MCP server runs the tools with no editor, off the UI thread.
+    [Test]
+    public async Task EveryToolAnswersWithAnErrorWhenThereIsNoEditor()
+    {
+        foreach (McpToolDefinition tool in s_tools.Tools)
+        {
+            McpToolResult result = await Task.Run(() => s_tools.InvokeAsync(
+                new McpToolCall(tool.Name, JsonSerializer.SerializeToElement(new { }), null, new NoServices()),
+                CancellationToken.None).AsTask());
+
+            Assert.That(result.IsError, Is.True, tool.Name);
+            Assert.That(((McpTextContent)result.Content.Single()).Text, Does.Contain("instanceId"), tool.Name);
+        }
+
+        Assert.That(s_tools.Capabilities, Is.Not.Empty);
+    }
+
     [AvaloniaTest]
     public async Task TheStateSaysWhenTheTabIsNotOpen()
     {

@@ -30,11 +30,16 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    // Beutl lists a tool as "<package ID>.<declared name>"; the handler still receives the declared name.
+    private const string ListedPrefix = "Beutl.Extensions.MotionTracking.";
+
     private static readonly ILogger s_logger = Log.CreateLogger<MotionTrackingMcpToolExtension>();
 
     public override string Name => "Motion tracking MCP tools";
 
     public override string DisplayName => Strings.McpToolsName;
+
+    public override string? Capabilities => "Tracks points in a video of the open scene and writes their motion to elements as keyframes, for following or stabilizing. Needs a Beutl editor: pass its instanceId.";
 
     public override IReadOnlyList<McpToolDefinition> Tools { get; } = CreateTools();
 
@@ -81,7 +86,7 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
             return Json(new
             {
                 isOpen = false,
-                hint = "The motion tracking tab is not open. Call motion_tracking_set_source with the element to track.",
+                hint = $"The motion tracking tab is not open. Call {ListedPrefix}motion_tracking_set_source with the element to track.",
             });
         }
 
@@ -229,7 +234,7 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
                 value = MathF.Round(strength, 2),
                 rating = FeatureFinder.Rate(strength),
                 hint = strength < FeatureFinder.Weak
-                    ? "This spot is flat or on a straight edge, so the tracker may slide or get lost. Call motion_tracking_find_features for better spots."
+                    ? $"This spot is flat or on a straight edge, so the tracker may slide or get lost. Call {ListedPrefix}motion_tracking_find_features for better spots."
                     : null,
             },
         });
@@ -274,7 +279,7 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
             ? [.. tab.Trackers.Where(tracker => tracker.IsActive.Value)]
             : [.. ids.Distinct().Select(id => FindTracker(tab, id))];
         if (trackers.Length == 0)
-            throw new ToolException("No tracker is active. Add one with motion_tracking_set_tracker or pass trackerIds.");
+            throw new ToolException($"No tracker is active. Add one with {ListedPrefix}motion_tracking_set_tracker or pass trackerIds.");
 
         long from = GetFrame(tab, args, "fromFrame", fallbackToFirst: false);
         long to = args.TryGetProperty("toFrame", out _)
@@ -542,20 +547,26 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
     private static int? ToHalf(int? size) => size is { } value ? (int)Math.Round(value / 2.0, MidpointRounding.AwayFromZero) : null;
 
     private static Scene GetScene(IEditorContext? editor)
-        => editor?.GetService(typeof(Scene)) as Scene
-           ?? throw new ToolException("Open a scene in Beutl and select its editor tab.");
+    {
+        // The installed MCP server runs these tools without an editor; only a call that names a running Beutl has one.
+        if (editor == null)
+            throw new ToolException("Motion tracking works on a scene open in the Beutl editor, and this call runs without an editor. Start Beutl, open a scene, and call the tool with the instanceId of that Beutl.");
+
+        return editor.GetService(typeof(Scene)) as Scene
+               ?? throw new ToolException("Open a scene in Beutl and select its editor tab.");
+    }
 
     private static MotionTrackingTabViewModel GetTab(IEditorContext? editor)
     {
         _ = GetScene(editor);
         return editor!.FindToolTab<MotionTrackingTabViewModel>()
-               ?? throw new ToolException("The motion tracking tab is not open. Call motion_tracking_set_source with the element to track.");
+               ?? throw new ToolException($"The motion tracking tab is not open. Call {ListedPrefix}motion_tracking_set_source with the element to track.");
     }
 
     private static void RequireSource(MotionTrackingTabViewModel tab)
     {
         if (tab.Source.Value == null)
-            throw new ToolException((tab.SourceMessage.Value ?? "There is no source element.") + " Call motion_tracking_set_source.");
+            throw new ToolException((tab.SourceMessage.Value ?? "There is no source element.") + $" Call {ListedPrefix}motion_tracking_set_source.");
     }
 
     private static void RequireIdle(MotionTrackingTabViewModel tab)
@@ -578,7 +589,7 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
 
     private static TrackerViewModel FindTracker(MotionTrackingTabViewModel tab, Guid id)
         => tab.Trackers.FirstOrDefault(tracker => tracker.Id == id)
-           ?? throw new ToolException($"No tracker with id {id}. Call motion_tracking_get_state for the trackers.");
+           ?? throw new ToolException($"No tracker with id {id}. Call {ListedPrefix}motion_tracking_get_state for the trackers.");
 
     private static long GetFrame(MotionTrackingTabViewModel tab, JsonElement args, string name, bool fallbackToFirst)
     {
