@@ -1,4 +1,4 @@
-<Project Sdk="Beutl.Extensibility.Sdk/2.0.0-preview.23">
+<Project Sdk="Beutl.Extensibility.Sdk/2.0.0-preview.24">
 
     <PropertyGroup>
         <PackageId>Beutl.Extensions.MotionTracking</PackageId>
