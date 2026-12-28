@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Beutl.Composition;
+using Beutl.Engine;
 using Beutl.Extensions.MotionTracking.Editing;
 using Beutl.Extensions.MotionTracking.Properties;
 using Beutl.Extensions.MotionTracking.Tracking;
@@ -15,15 +17,26 @@ using Beutl.Serialization;
 namespace Beutl.Extensions.MotionTracking.Rendering;
 
 /// <summary>What a reader is opened from: a copy of the scene taken on the thread that owns it.</summary>
+/// <param name="References">The other items of the project, such as scenes, that the source shows or follows.</param>
 internal sealed record SourceCapture(
-    JsonObject Scene, Uri? Uri, Project Project, Guid SourceId, MediaTime Start, Rational Rate, FontManager Fonts, DecoderRegistry Decoders);
+    CapturedItem Scene,
+    IReadOnlyList<CapturedItem> References,
+    Project Project,
+    Guid SourceId,
+    MediaTime Start,
+    Rational Rate,
+    FontManager Fonts,
+    DecoderRegistry Decoders);
+
+/// <summary>A copy of an item of the project, and the item itself, which only the thread that owns it may use.</summary>
+internal sealed record CapturedItem(ProjectItem Original, JsonObject Json, Uri? Uri);
 
 /// <summary>
 /// Renders the frames of one element alone, the way it appears in the scene. It works on a detached copy of the
 /// scene, so edits made during tracking cannot reach it, and objects placed on top of the video, such as the one
 /// that is to follow the track, stay out of what the trackers see. Frames are counted from the start of the element.
 /// </summary>
-internal sealed class SourceFrameReader : ITrackingFrameSource, IDisposable
+internal sealed partial class SourceFrameReader : ITrackingFrameSource, IDisposable
 {
     private const long BackwardBufferBytes = 256 * 1024 * 1024;
     private const int MaxBackwardFrames = 32;
@@ -54,12 +67,6 @@ internal sealed class SourceFrameReader : ITrackingFrameSource, IDisposable
     /// <summary>Reads what the copy is made from. Call on the thread that owns the scene.</summary>
     public static SourceCapture Capture(Scene scene, Element source, Rational rate, FontManager fonts, DecoderRegistry decoders)
     {
-        JsonObject json = CoreSerializer.SerializeToJsonObject(scene, new CoreSerializerOptions
-        {
-            BaseUri = scene.Uri,
-            Mode = CoreSerializationMode.EmbedReferencedObjects,
-        });
-
         // A project of its own gives the copy the same variables, apart from the open project. The scene keeps its own
         // frame rate and audio settings.
         var project = new Project();
@@ -69,22 +76,87 @@ internal sealed class SourceFrameReader : ITrackingFrameSource, IDisposable
                 project.Variables.Value[key] = value;
         }
 
-        return new SourceCapture(json, scene.Uri, project, source.Id.Value, source.Start.Value, rate, fonts, decoders);
+        CapturedItem[] references = [.. FindReferences(scene, source).Select(CaptureItem)];
+        return new SourceCapture(CaptureItem(scene), references, project, source.Id.Value, source.Start.Value, rate, fonts, decoders);
     }
+
+    private static CapturedItem CaptureItem(ProjectItem item)
+    {
+        JsonObject json = CoreSerializer.SerializeToJsonObject(item, new CoreSerializerOptions
+        {
+            BaseUri = item.Uri,
+            Mode = CoreSerializationMode.EmbedReferencedObjects,
+        });
+        return new CapturedItem(item, json, item.Uri);
+    }
+
+    // The other items of the project that the source reaches, directly or through further objects. Its expressions, such
+    // as the reference to the scene it shows, look their objects up by id in the project they are in, so the copy's
+    // project needs these too.
+    private static List<ProjectItem> FindReferences(Scene scene, Element source)
+    {
+        var items = new List<ProjectItem>();
+        var visited = new HashSet<IHierarchical>(ReferenceEqualityComparer.Instance) { scene, source };
+        var stack = new Stack<IHierarchical>();
+        stack.Push(source);
+        while (stack.TryPop(out IHierarchical? current))
+        {
+            foreach (IHierarchical target in FindExpressionTargets(current))
+            {
+                if (visited.Add(target))
+                    stack.Push(target);
+                if (target.FindHierarchicalParent<ProjectItem>(includeSelf: true) is { } item
+                    && !ReferenceEquals(item, scene) && !items.Contains(item))
+                {
+                    items.Add(item);
+                    if (visited.Add(item))
+                        stack.Push(item);
+                }
+            }
+
+            foreach (IHierarchical child in current.HierarchicalChildren)
+            {
+                if (visited.Add(child))
+                    stack.Push(child);
+            }
+        }
+
+        return items;
+    }
+
+    // Whatever kind an expression is, it names other objects by their ids, which its text holds.
+    private static IEnumerable<IHierarchical> FindExpressionTargets(IHierarchical holder)
+    {
+        if (holder is not EngineObject obj)
+            yield break;
+
+        foreach (IExpressionProperty property in obj.Properties.OfType<IExpressionProperty>())
+        {
+            if (property.Expression is not { } expression)
+                continue;
+
+            foreach (Match match in GuidPattern().Matches(expression.ExpressionString))
+            {
+                // Like Beutl, in the holder's own scene first: a copied scene can hold the same ids again.
+                Guid id = Guid.Parse(match.ValueSpan);
+                if ((obj.FindHierarchicalParent<ProjectItem>()?.FindById(id) ?? obj.FindHierarchicalParent<Project>()?.FindById(id))
+                    is IHierarchical target)
+                {
+                    yield return target;
+                }
+            }
+        }
+    }
+
+    [GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")]
+    private static partial Regex GuidPattern();
 
     /// <summary>Builds the copy and a renderer for it. It takes over the capture, and can run on any thread.</summary>
     public static SourceFrameReader Open(SourceCapture capture)
     {
-        if (capture.Uri is { } uri)
-            capture.Scene["Uri"] = uri.ToString();
-
-        var scene = (Scene)CoreSerializer.DeserializeFromJsonObject(capture.Scene, typeof(Scene), new CoreSerializerOptions
-        {
-            BaseUri = capture.Uri,
-            Mode = CoreSerializationMode.Read | CoreSerializationMode.EmbedReferencedObjects,
-            PreserveUnchangedValues = true,
-        });
-        scene.Uri ??= capture.Uri;
+        foreach (CapturedItem reference in capture.References)
+            capture.Project.Items.Add(CopyItem(reference));
+        var scene = (Scene)CopyItem(capture.Scene);
         capture.Project.Items.Add(scene);
 
         // An application of its own keeps the copy's expressions from reaching the open project.
@@ -92,6 +164,21 @@ internal sealed class SourceFrameReader : ITrackingFrameSource, IDisposable
 
         Isolate(scene, capture.SourceId);
         return new SourceFrameReader(scene, capture.Start, capture.Rate, capture.Fonts, capture.Decoders);
+    }
+
+    private static ProjectItem CopyItem(CapturedItem item)
+    {
+        if (item.Uri is { } uri)
+            item.Json["Uri"] = uri.ToString();
+
+        var copy = (ProjectItem)CoreSerializer.DeserializeFromJsonObject(item.Json, item.Original.GetType(), new CoreSerializerOptions
+        {
+            BaseUri = item.Uri,
+            Mode = CoreSerializationMode.Read | CoreSerializationMode.EmbedReferencedObjects,
+            PreserveUnchangedValues = true,
+        });
+        copy.Uri ??= item.Uri;
+        return copy;
     }
 
     // Leaves only the source in the copy, fully visible and without the motion earlier tracking results applied to it.

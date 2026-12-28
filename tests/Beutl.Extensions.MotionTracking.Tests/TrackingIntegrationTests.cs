@@ -10,6 +10,8 @@ using Beutl.Graphics;
 using Beutl.Graphics.Shapes;
 using Beutl.Graphics.Transformation;
 using Beutl.Media;
+using Beutl.NodeGraph;
+using Beutl.NodeGraph.Nodes;
 using Beutl.ProjectSystem;
 
 namespace Beutl.Extensions.MotionTracking.Tests;
@@ -115,6 +117,72 @@ public class TrackingIntegrationTests
         GrayImage hidden = await tab.ReadLumaAsync(0, CancellationToken.None);
 
         Assert.That(shown.Pixels.Average(), Is.GreaterThan(10));
+        Assert.That(hidden.Pixels.Average(), Is.LessThan(1));
+    }
+
+    // The scene an element shows is another item of the project, which the copy the frames come from has to hold too.
+    [AvaloniaTest]
+    public async Task FramesShowAChangeInsideASceneTheSourceShows([Values(1, 2)] int depth)
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        Scene inner = f.AddOtherScene();
+        RectShape white = EditorFixture.AddWhite(inner);
+        Scene shown = inner;
+        for (int i = 1; i < depth; i++)
+        {
+            Scene outer = f.AddOtherScene();
+            var element = new Element { Length = { Value = EditorFixture.Frame(60) } };
+            element.AddObject(EditorFixture.Showing(shown));
+            outer.AddChild(element, ElementOverlapHandling.Auto, true);
+            shown = outer;
+        }
+
+        Element source = f.Add(EditorFixture.Showing(shown), MediaTime.Zero, EditorFixture.Frame(10), 0);
+        var tab = f.OpenTab(source);
+
+        float before = await Brightness();
+        white.Opacity.Value = 0;
+        float hidden = await Brightness();
+        white.Opacity.Value = 100;
+        float again = await Brightness();
+
+        // Neither the start nor the size of a scene counts as an edit of it, but both change what shows it.
+        inner.Start.Value = EditorFixture.Frame(60);
+        float afterStart = await Brightness();
+        inner.Start.Value = MediaTime.Zero;
+        inner.FrameSize.Value = new PixelSize(EditorFixture.Width / 2, EditorFixture.Height / 2);
+        float smaller = await Brightness();
+
+        Assert.That(before, Is.GreaterThan(250));
+        Assert.That(hidden, Is.LessThan(1));
+        Assert.That(again, Is.GreaterThan(250));
+        Assert.That(afterStart, Is.LessThan(1));
+        Assert.That(smaller, Is.InRange(1, 128));
+
+        async Task<float> Brightness() => (await tab.ReadLumaAsync(0, CancellationToken.None)).Pixels.Average();
+    }
+
+    [AvaloniaTest]
+    public async Task FramesShowAChangeInsideASceneANodeGraphShows()
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        Scene other = f.AddOtherScene();
+        RectShape white = EditorFixture.AddWhite(other);
+        var graph = new NodeGraphDrawable();
+        var node = new SceneNode();
+        node.Object.Value.ReferencedScene.Expression = new ReferenceExpression<Scene?>(other.Id.Value);
+        var output = new OutputNode();
+        graph.Model.Value!.Nodes.AddRange([node, output]);
+        graph.Model.Value.Connect(output.InputPort, node.Output);
+        var tab = f.OpenTab(f.Add(graph, MediaTime.Zero, EditorFixture.Frame(10), 0));
+
+        GrayImage shown = await tab.ReadLumaAsync(0, CancellationToken.None);
+        white.Opacity.Value = 0;
+        GrayImage hidden = await tab.ReadLumaAsync(0, CancellationToken.None);
+
+        Assert.That(shown.Pixels.Average(), Is.GreaterThan(250));
         Assert.That(hidden.Pixels.Average(), Is.LessThan(1));
     }
 
@@ -768,6 +836,34 @@ public class TrackingIntegrationTests
         Assert.That(tracker.Samples.Frames, Is.EqualTo(new long[] { 3, 4 }));
         Assert.That(tab.FrameCount.Value, Is.EqualTo(11));
         Assert.That(tab.CurrentFrame.Value, Is.EqualTo(4));
+    }
+
+    // At 24 fps the samples of frames 2 and 3 share a frame, and most of the others are off their exact times.
+    [AvaloniaTest]
+    public void UndoingAFrameRateChangePutsEverySampleBack()
+    {
+        using var f = new EditorFixture();
+        Element source = f.AddMovingPicture(1, 0, 10);
+        var tab = f.OpenTab(source);
+        TrackerViewModel tracker = tab.Trackers.Single();
+        for (int frame = 0; frame <= 10; frame++)
+            tracker.Samples.Set(frame, new TrackSample(new TrackPose(frame, 0), 1));
+        f.History.Commit("setup");
+
+        f.Scene.FrameRate.Value = new Rational(24);
+        f.History.Commit("frame rate");
+        Assert.That(tracker.Samples.Frames, Is.EqualTo(Enumerable.Range(0, 9)));
+        Assert.That(tracker.PoseAt(2).X, Is.EqualTo(3));
+        f.Scene.FrameRate.Value = new Rational(30000, 1001);
+        f.History.Commit("frame rate again");
+
+        f.History.Undo();
+        Assert.That(tracker.Samples.Frames, Is.EqualTo(Enumerable.Range(0, 9)));
+        f.History.Undo();
+
+        Assert.That(tracker.Samples.Frames, Is.EqualTo(Enumerable.Range(0, 11)));
+        Assert.That(tracker.Samples.Values.Select(sample => sample.Pose.X), Is.EqualTo(Enumerable.Range(0, 11)));
+        Assert.That(tracker.SampleCount.Value, Is.EqualTo(11));
     }
 
     [AvaloniaTest]

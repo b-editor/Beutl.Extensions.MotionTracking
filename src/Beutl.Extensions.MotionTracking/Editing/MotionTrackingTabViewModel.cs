@@ -47,18 +47,20 @@ public enum KeyframeDensity
     Few,
 }
 
-/// <summary>How a tracking run went.</summary>
+/// <summary>What an apply wrote.</summary>
+/// <param name="ReferenceFrame">The frame where the element stays as placed: the one asked for, or the nearest that every tracker has.</param>
+internal readonly record struct ApplyResult(int Keyframes, long ReferenceFrame);
+
+/// <summary>How a tracking run went. Its frames are those of the frame rate the run started in.</summary>
+/// <param name="Samples">The samples of each tracker when the run ended, by tracker. The tracker's own can be in another frame rate by now.</param>
 /// <param name="Reached">The last frame tracked; the start frame when nothing was.</param>
 /// <param name="TrackerReached">The last frame each tracker was found in, by tracker.</param>
 /// <param name="Stops">Why each tracker stopped before the last frame, by tracker, or null when the run was stopped or failed.</param>
 /// <param name="Error">Why the run failed, or null.</param>
 /// <param name="Message">What the tab shows about it.</param>
-/// <summary>What an apply wrote.</summary>
-/// <param name="ReferenceFrame">The frame where the element stays as placed: the one asked for, or the nearest that every tracker has.</param>
-internal readonly record struct ApplyResult(int Keyframes, long ReferenceFrame);
-
 internal sealed record TrackingReport(
     TrackerViewModel[] Trackers,
+    TrackSamples[] Samples,
     long Start,
     long Last,
     long Reached,
@@ -111,6 +113,9 @@ public sealed class MotionTrackingTabViewModel : IToolContext
     private SourceFrameReader? _reader;
     private Task<SourceFrameReader>? _opening;
     private bool _readerStale = true;
+
+    // The other scenes the reader has a copy of, because the source shows or follows them.
+    private Scene[] _shownScenes = [];
     private long? _requestedFrame;
     private Task? _pump;
     private Task? _run;
@@ -561,7 +566,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         _runReached = [.. trackers.Select(_ => start)];
 
         // A tracker on a weak spot can slide along it with full confidence, so its result alone says nothing is wrong.
-        string[] weak = _displayLuma != null && _shownFrame == start
+        string[] weak = _displayLuma != null && _shownFrame == start && !_readerStale
             ? [.. trackers.Where(tracker => MeasureFeature(tracker, start) < FeatureFinder.Weak).Select(tracker => tracker.Name.Value)]
             : [];
 
@@ -612,11 +617,12 @@ public sealed class MotionTrackingTabViewModel : IToolContext
             reached = LastReported(start);
         }
 
-        if (_lifetime.IsCancellationRequested)
-            return new TrackingReport(trackers, start, last, reached, [.. _runReached], stops, error, message);
-
         FlushResults();
-        var report = new TrackingReport(trackers, start, last, reached, [.. _runReached], stops, error, message);
+        var report = new TrackingReport(
+            trackers, [.. trackers.Select(tracker => tracker.Samples.Copy())], start, last, reached, [.. _runReached], stops, error, message);
+        if (_lifetime.IsCancellationRequested)
+            return report;
+
         _tracking = null;
         IsTracking.Value = false;
         Progress.Value = 0;
@@ -930,6 +936,35 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         RequestFrame();
     }
 
+    // An edit inside another scene that the source shows. It is often made in that scene's own editor tab, while this one
+    // is off screen: copying the scenes for every step of a drag there would slow it down for a picture nobody sees, so
+    // the picture then waits for the canvas to ask for it.
+    private void OnShownSceneEdited(object? sender, EventArgs e)
+    {
+        _readerStale = true;
+        if (FrameChanged != null)
+            RequestFrame();
+    }
+
+    private void FollowShownScenes(Scene[] scenes)
+    {
+        foreach (Scene scene in _shownScenes)
+        {
+            scene.Edited -= OnShownSceneEdited;
+            scene.Start.Edited -= OnShownSceneEdited;
+            scene.FrameSize.Edited -= OnShownSceneEdited;
+        }
+
+        // A scene does not raise Edited for its start and its size, but what shows it plays from the one at the other.
+        _shownScenes = scenes;
+        foreach (Scene scene in scenes)
+        {
+            scene.Edited += OnShownSceneEdited;
+            scene.Start.Edited += OnShownSceneEdited;
+            scene.FrameSize.Edited += OnShownSceneEdited;
+        }
+    }
+
     // The frame rate is a scene setting that can change, and be undone, while the tab is open. The samples move to the
     // frames that show the same times. A running track ends in the rate it started in, and its samples move after it.
     private void FollowSceneFrameRate()
@@ -938,11 +973,11 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         if (IsTracking.Value || rate == Rate)
             return;
 
-        Func<long, long> convert = ConvertFrames(Rate, rate);
+        Rational previous = Rate;
         Rate = rate;
         foreach (TrackerViewModel tracker in Trackers)
         {
-            tracker.Samples.Remap(convert);
+            tracker.Samples.Remap(previous, rate);
             tracker.NotifySamplesChanged();
         }
 
@@ -950,9 +985,6 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         UpdateRange();
         OnPlayheadMoved();
     }
-
-    private static Func<long, long> ConvertFrames(Rational from, Rational to)
-        => frame => MediaTime.FromFrames(frame, from).ToFrame(to, MidpointRounding.AwayFromZero);
 
     private void OnPlayheadMoved()
     {
@@ -976,7 +1008,8 @@ public sealed class MotionTrackingTabViewModel : IToolContext
 
     private void NotifyOverlay() => OverlayChanged?.Invoke(this, EventArgs.Empty);
 
-    private void RequestFrame()
+    /// <summary>Renders the frame on the playhead again if the picture does not show it as it is now.</summary>
+    internal void RequestFrame()
     {
         if (!IsSelected.Value || IsTracking.Value || Source.Value == null || CurrentFrame.Value is not { } frame)
             return;
@@ -1063,12 +1096,14 @@ public sealed class MotionTrackingTabViewModel : IToolContext
 
     private async Task<SourceFrameReader> OpenReaderAsync()
     {
+        _lifetime.Token.ThrowIfCancellationRequested();
         _reader?.Dispose();
         _reader = null;
         _readerStale = false;
         _shownFrame = null;
         SourceCapture capture = SourceFrameReader.Capture(
             _scene!, Source.Value ?? _boundSource!, Rate, _services.GetRequiredService<FontManager>(), _services.GetRequiredService<DecoderRegistry>());
+        FollowShownScenes([.. capture.References.Select(reference => reference.Original).OfType<Scene>()]);
         SourceFrameReader reader = await Task.Run(() => SourceFrameReader.Open(capture));
         if (_lifetime.IsCancellationRequested)
         {
@@ -1167,19 +1202,25 @@ public sealed class MotionTrackingTabViewModel : IToolContext
         if (json.TryGetPropertyValue("Trackers", out JsonNode? node) && node is JsonArray array)
         {
             Rational rate = Rate;
-            Func<long, long> convert = frame => frame;
+            Rational savedRate = rate;
             if (TryGet(json, "FrameRateNumerator", out long numerator) && TryGet(json, "FrameRateDenominator", out long denominator)
-                && numerator > 0 && denominator > 0 && (numerator != rate.Numerator || denominator != rate.Denominator))
+                && numerator > 0 && denominator > 0)
             {
-                convert = ConvertFrames(new Rational(numerator, denominator), rate);
+                savedRate = new Rational(numerator, denominator);
             }
 
             Trackers.Clear();
             _trackerNumber = 0;
             foreach (JsonNode? item in array)
             {
-                if (item is JsonObject trackerJson && TrackerViewModel.FromJson(trackerJson, convert) is { } tracker)
+                if (item is JsonObject trackerJson && TrackerViewModel.FromJson(trackerJson) is { } tracker)
                 {
+                    if (savedRate != rate)
+                    {
+                        tracker.Samples.Remap(savedRate, rate);
+                        tracker.NotifySamplesChanged();
+                    }
+
                     Trackers.Add(tracker);
                     _trackerNumber++;
                 }
@@ -1219,6 +1260,7 @@ public sealed class MotionTrackingTabViewModel : IToolContext
 
         if (_boundSource != null)
             _boundSource.Edited -= OnSourceEdited;
+        FollowShownScenes([]);
 
         // A frame may still be rendering with the reader; it goes when that is done.
         Task? pump = _pump;

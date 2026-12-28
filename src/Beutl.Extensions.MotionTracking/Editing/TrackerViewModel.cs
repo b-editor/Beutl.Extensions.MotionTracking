@@ -119,8 +119,7 @@ public sealed class TrackerViewModel
     }
 
     /// <summary>Restores a tracker, or returns null when the json does not describe one.</summary>
-    /// <param name="convertFrame">Converts a frame number from the rate it was saved in to the rate of the project now.</param>
-    public static TrackerViewModel? FromJson(JsonObject json, Func<long, long> convertFrame)
+    public static TrackerViewModel? FromJson(JsonObject json)
     {
         if (!TryGet(json, "Name", out string? name)
             || !TryGet(json, "Color", out string? colorText) || !Color.TryParse(colorText, out Color color))
@@ -162,7 +161,7 @@ public sealed class TrackerViewModel
                         BinaryPrimitives.ReadSingleLittleEndian(span[16..]),
                         BinaryPrimitives.ReadSingleLittleEndian(span[20..]));
                     tracker.Samples.Set(
-                        convertFrame(BinaryPrimitives.ReadInt64LittleEndian(span)),
+                        BinaryPrimitives.ReadInt64LittleEndian(span),
                         new TrackSample(pose, BinaryPrimitives.ReadSingleLittleEndian(span[24..])));
                 }
             }

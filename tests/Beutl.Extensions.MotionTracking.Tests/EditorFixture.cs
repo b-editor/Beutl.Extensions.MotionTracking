@@ -10,6 +10,7 @@ using Beutl.Editor;
 using Beutl.Editor.Observers;
 using Beutl.Editor.Services;
 using Beutl.Engine;
+using Beutl.Engine.Expressions;
 using Beutl.Extensibility;
 using Beutl.Extensions.MotionTracking.Editing;
 using Beutl.Graphics;
@@ -153,6 +154,29 @@ internal sealed class EditorFixture : IDisposable
         marker.Fill.Value = new SolidColorBrush(Colors.White);
         return Add(marker, MediaTime.Zero, length, layer);
     }
+
+    /// <summary>Another scene of the project, the size of this one, for elements to show.</summary>
+    public Scene AddOtherScene()
+    {
+        var scene = new Scene(Width, Height, "Other") { FrameRate = { Value = new Rational(30) } };
+        _application.Projects.Single().Items.Add(scene);
+        return scene;
+    }
+
+    /// <summary>A white rectangle over the whole frame of a scene.</summary>
+    public static RectShape AddWhite(Scene scene)
+    {
+        var white = new RectShape { Width = { Value = Width }, Height = { Value = Height } };
+        white.Fill.Value = new SolidColorBrush(Colors.White);
+        var element = new Element { Length = { Value = Frame(60) } };
+        element.AddObject(white);
+        scene.AddChild(element, ElementOverlapHandling.Auto, true);
+        return white;
+    }
+
+    /// <summary>What shows a scene, naming it by its id as the editor does.</summary>
+    public static SceneDrawable Showing(Scene scene)
+        => new() { ReferencedScene = { Expression = new ReferenceExpression<Scene?>(scene.Id.Value) } };
 
     private static SourceImage Picture()
     {

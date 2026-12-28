@@ -481,6 +481,7 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
     private static object DescribeRun(TrackerViewModel tracker, TrackingReport report, int index, int direction)
     {
         long reached = report.TrackerReached[index];
+        TrackSamples samples = report.Samples[index];
         string stop = report.Stops == null
             ? "stopped"
             : report.Stops[index] switch
@@ -499,7 +500,7 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
         long previous = 0;
         for (long frame = report.Start + direction; direction > 0 ? frame <= reached : frame >= reached; frame += direction)
         {
-            if (!tracker.Samples.TryGet(frame, out TrackSample sample))
+            if (!samples.TryGet(frame, out TrackSample sample))
                 continue;
 
             confidences.Add(sample.Confidence);
@@ -520,8 +521,8 @@ public sealed partial class MotionTrackingMcpToolExtension : McpToolExtension
             lowRanges.Add([Math.Min(last, previous), Math.Max(last, previous)]);
 
         // Samples from an earlier run beyond where this one stopped are still there, and still applied.
-        int older = tracker.Samples.Frames.Count(frame => direction > 0 ? frame > reached && frame <= report.Last : frame < reached && frame >= report.Last);
-        TrackPose pose = tracker.PoseAt(reached);
+        int older = samples.Frames.Count(frame => direction > 0 ? frame > reached && frame <= report.Last : frame < reached && frame >= report.Last);
+        TrackPose pose = samples.Nearest(reached)?.Pose ?? tracker.Anchor;
         return new
         {
             trackerId = tracker.Id,

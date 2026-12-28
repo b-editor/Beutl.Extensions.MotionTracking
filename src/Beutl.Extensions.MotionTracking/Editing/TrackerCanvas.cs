@@ -76,6 +76,7 @@ internal sealed class TrackerCanvas : Control
         {
             viewModel.OverlayChanged += OnRedrawRequested;
             viewModel.FrameChanged += OnRedrawRequested;
+            viewModel.RequestFrame();
         }
     }
 
