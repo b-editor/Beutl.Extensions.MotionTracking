@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
@@ -10,11 +11,14 @@ using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Beutl.Controls.PropertyEditors;
 using Beutl.Extensions.MotionTracking.Editing;
 using Beutl.Extensions.MotionTracking.Properties;
 using Beutl.Extensions.MotionTracking.Tracking;
 using Beutl.Media;
 using Beutl.ProjectSystem;
+using IBrush = Avalonia.Media.IBrush;
+using ISolidColorBrush = Avalonia.Media.ISolidColorBrush;
 
 namespace Beutl.Extensions.MotionTracking.Tests;
 
@@ -181,7 +185,7 @@ public class MotionTrackingTabViewTests
                 tab.RemoveApplied();
                 Assert.That(tab.Status.Value, Is.EqualTo(string.Format(Strings.RemovedKeyframesFormat, tab.TargetName.Value)));
 
-                Find<Expander>(view).Single().IsExpanded = true;
+                OpenDetails(view);
                 // Let the expander's layout animation finish before capturing all of its translated settings.
                 for (int i = 0; i < 25; i++)
                 {
@@ -240,7 +244,7 @@ public class MotionTrackingTabViewTests
         Render(window, "tracked.png");
 
         // Everything open, as far as it fits.
-        Find<Expander>(view).Single().IsExpanded = true;
+        OpenDetails(view);
         tab.Use.Value = MotionUse.Steady;
         tab.SelectedTracker.Value = tab.Trackers[0];
         Dispatcher.UIThread.RunJobs();
@@ -404,12 +408,15 @@ public class MotionTrackingTabViewTests
         await WaitForFrame(tab);
         Settle();
 
-        // Both sit on an outlined card, as the groups of settings do, not on a fill that is almost white in this theme.
-        foreach (Control inside in new Control[] { Find<TrackerCanvas>(view).Single(), Find<TrackRangeBar>(view).Single() })
+        // Both have a ground of their own, which is not the one of the tab.
+        Assert.That(window.TryFindResource("SolidBackgroundFillColorBaseBrush", ThemeVariant.Light, out object? tabGround), Is.True);
+        IBrush? frame = Find<TrackerCanvas>(view).Single().GetVisualAncestors().OfType<Border>().First().Background;
+        IBrush? bar = Find<TrackRangeBar>(view).Single().Background;
+        foreach (IBrush? ground in new[] { frame, bar })
         {
-            Border card = inside.GetVisualAncestors().OfType<Border>().First(b => b.Classes.Contains("options-group"));
-            Assert.That(card.BorderBrush is Avalonia.Media.ISolidColorBrush { Color.A: > 0 }, Is.True);
-            Assert.That(card.BorderThickness, Is.Not.EqualTo(default(Thickness)));
+            Assert.That(ground, Is.InstanceOf<ISolidColorBrush>());
+            Assert.That(((ISolidColorBrush)ground!).Color, Is.Not.EqualTo(((ISolidColorBrush)tabGround!).Color));
+            Assert.That(((ISolidColorBrush)ground).Color.A, Is.GreaterThan(0));
         }
 
         Render(window, "light.png");
@@ -439,6 +446,9 @@ public class MotionTrackingTabViewTests
         Render(window, "removed.png");
         window.Close();
     }
+
+    private static void OpenDetails(Control view) =>
+        Find<ToggleButton>(view).Single(b => b.Content as string == Strings.AdvancedSettings).IsChecked = true;
 
     private static Button ButtonNamed(Control view, string name) =>
         Find<Button>(view).Single(b => AutomationProperties.GetName(b) == name || b.Content as string == name);
@@ -598,23 +608,58 @@ public class MotionTrackingTabViewTests
         tab.SetPatternSize(second, 22, 22);
         Dispatcher.UIThread.RunJobs();
 
-        Find<Expander>(view).Single().IsExpanded = true;
+        OpenDetails(view);
         Dispatcher.UIThread.RunJobs();
-        NumericUpDown[] numbers = Find<NumericUpDown>(view);
+        NumberSliderEditor<int>[] numbers = Find<NumberSliderEditor<int>>(view);
         Assert.That(numbers.Any(n => n.Value == 44), Is.True);
 
         tab.SelectedTracker.Value = first;
         Dispatcher.UIThread.RunJobs();
-        Assert.That(Find<NumericUpDown>(view).Any(n => n.Value == 22), Is.True);
+        Assert.That(Find<NumberSliderEditor<int>>(view).Any(n => n.Value == 22), Is.True);
         Assert.That(second.PatternHalfWidth.Value, Is.EqualTo(22), "Showing another tracker does not write to it.");
 
-        Find<Expander>(view).Single().IsExpanded = true;
+        OpenDetails(view);
         Dispatcher.UIThread.RunJobs();
-        Find<CheckBox>(view).Single(c => c.Content as string == "回転と拡大縮小も追跡する").IsChecked = false;
+        Find<ToggleButton>(view).Single(c => c.Content as string == "回転と拡大縮小も追跡する").IsChecked = false;
         Dispatcher.UIThread.RunJobs();
         Assert.That(first.Model.Value, Is.EqualTo(TrackerMotionModel.Position));
         Assert.That(second.Model.Value, Is.EqualTo(TrackerMotionModel.PositionRotationScale));
         window.Close();
+    }
+
+    [AvaloniaTest]
+    public void ATypedSizeShowsWhatTheTrackerTook()
+    {
+        using var f = new EditorFixture();
+        var tab = f.OpenTab(f.AddMovingPicture(1, 0, 10));
+        (Window window, MotionTrackingTabView view) = Show(tab);
+        TrackerViewModel tracker = tab.Trackers.Single();
+        OpenDetails(view);
+        Dispatcher.UIThread.RunJobs();
+
+        Type(Strings.PatternWidth, "41");
+        Assert.That(tracker.PatternHalfWidth.Value, Is.EqualTo(20));
+        Assert.That(Shown(Strings.PatternWidth), Is.EqualTo("40"), "A size is even.");
+
+        int smallest = 2 * (tracker.PatternHalfWidth.Value + TrackerViewModel.MinSearchMargin);
+        Type(Strings.SearchWidth, "20");
+        Assert.That(tracker.SearchHalfWidth.Value * 2, Is.EqualTo(smallest));
+        Assert.That(Shown(Strings.SearchWidth), Is.EqualTo($"{smallest}"), "The search area holds the pattern.");
+        window.Close();
+
+        TextBox Box(string name) =>
+            Find<NumberSliderEditor<int>>(view).Single(n => n.Header == name).GetVisualDescendants().OfType<TextBox>().Single();
+        string? Shown(string name) => Box(name).Text;
+        void Type(string name, string text)
+        {
+            TextBox box = Box(name);
+            box.Focus();
+            box.SelectAll();
+            foreach (char c in text)
+                window.KeyTextInput(c.ToString());
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Dispatcher.UIThread.RunJobs();
+        }
     }
 
     [AvaloniaTest]
