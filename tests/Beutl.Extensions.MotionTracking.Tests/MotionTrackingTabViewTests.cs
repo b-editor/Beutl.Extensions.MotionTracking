@@ -628,6 +628,41 @@ public class MotionTrackingTabViewTests
     }
 
     [AvaloniaTest]
+    public void ATypedSizeShowsWhatTheTrackerTook()
+    {
+        using var f = new EditorFixture();
+        var tab = f.OpenTab(f.AddMovingPicture(1, 0, 10));
+        (Window window, MotionTrackingTabView view) = Show(tab);
+        TrackerViewModel tracker = tab.Trackers.Single();
+        OpenDetails(view);
+        Dispatcher.UIThread.RunJobs();
+
+        Type(Strings.PatternWidth, "41");
+        Assert.That(tracker.PatternHalfWidth.Value, Is.EqualTo(20));
+        Assert.That(Shown(Strings.PatternWidth), Is.EqualTo("40"), "A size is even.");
+
+        int smallest = 2 * (tracker.PatternHalfWidth.Value + TrackerViewModel.MinSearchMargin);
+        Type(Strings.SearchWidth, "20");
+        Assert.That(tracker.SearchHalfWidth.Value * 2, Is.EqualTo(smallest));
+        Assert.That(Shown(Strings.SearchWidth), Is.EqualTo($"{smallest}"), "The search area holds the pattern.");
+        window.Close();
+
+        TextBox Box(string name) =>
+            Find<NumberSliderEditor<int>>(view).Single(n => n.Header == name).GetVisualDescendants().OfType<TextBox>().Single();
+        string? Shown(string name) => Box(name).Text;
+        void Type(string name, string text)
+        {
+            TextBox box = Box(name);
+            box.Focus();
+            box.SelectAll();
+            foreach (char c in text)
+                window.KeyTextInput(c.ToString());
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaTest]
     public void StabilizingHidesTheTargetRow()
     {
         using var f = new EditorFixture();
