@@ -4,6 +4,7 @@ using Avalonia.Headless.NUnit;
 using Beutl.Extensibility;
 using Beutl.Extensions.MotionTracking.Editing;
 using Beutl.Extensions.MotionTracking.Mcp;
+using Beutl.Extensions.MotionTracking.Properties;
 using Beutl.Extensions.MotionTracking.Tracking;
 using Beutl.Graphics;
 using Beutl.Media;
@@ -251,6 +252,28 @@ public class McpToolTests
     }
 
     [AvaloniaTest]
+    public async Task ARunIsReportedInTheFrameRateItRanIn()
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        Element source = f.AddMovingPicture(2, 0, 10);
+        await Call(f, "motion_tracking_set_source", new { elementId = source.Id.Value });
+
+        Task<JsonElement> running = Call(f, "motion_tracking_track", new { fromFrame = 0 });
+        Assert.That(TabOf(f).IsTracking.Value, Is.True);
+        f.Scene.FrameRate.Value = new Rational(60);
+        JsonElement run = await running;
+
+        // The samples are at every other frame by now, but frame 10 is still the last one of the run.
+        Assert.That(TabOf(f).Trackers.Single().Samples.LastFrame, Is.EqualTo(20));
+        JsonElement tracked = run.GetProperty("trackers")[0];
+        Assert.That(tracked.GetProperty("lastFrame").GetInt64(), Is.EqualTo(10));
+        Assert.That(tracked.GetProperty("trackedFrames").GetInt32(), Is.EqualTo(10));
+        Assert.That(tracked.GetProperty("lastPose").GetProperty("x").GetDouble(), Is.EqualTo(CenterX + 20).Within(0.25));
+        Assert.That(tracked.TryGetProperty("olderSamplesBeyondStop", out _), Is.False);
+    }
+
+    [AvaloniaTest]
     public async Task TrackersAreAddedChangedAndRemovedById()
     {
         HeadlessScene.EnsureAvailable();
@@ -366,7 +389,7 @@ public class McpToolTests
 
         string error = await CallFailing(f, "motion_tracking_apply", new { mode = "steady", referenceFrame = 0 });
 
-        Assert.That(error, Does.Contain("追跡していません"));
+        Assert.That(error, Does.Contain(Strings.NoTrackedSamplesMessage));
     }
 
     private sealed class NoServices : IEditorContextServices

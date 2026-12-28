@@ -1,4 +1,5 @@
 using Beutl.Extensions.MotionTracking.Tracking;
+using Beutl.Media;
 
 namespace Beutl.Extensions.MotionTracking.Tests;
 
@@ -301,6 +302,33 @@ public class MotionPathTests
         Assert.That(samples.Nearest(14)!.Value.Pose.X, Is.EqualTo(1));
         Assert.That(samples.Nearest(16)!.Value.Pose.X, Is.EqualTo(2));
         Assert.That(samples.Nearest(99)!.Value.Pose.X, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void ChangesMadeInAnotherFrameRateReplaceAllTheSamplesOfTheirFrames()
+    {
+        var samples = new TrackSamples();
+        for (int i = 0; i <= 10; i++)
+            samples.Set(i, new TrackSample(new TrackPose(i, 0), 1));
+
+        // At 15 fps the frames 0 to 5 hold the samples of 0, 1-2, 3-4, 5-6, 7-8 and 9-10.
+        samples.Remap(new Rational(30), new Rational(15));
+        Assert.That(samples.Frames, Is.EqualTo(Enumerable.Range(0, 6)));
+        TrackSamples before = samples.Copy();
+        samples.Set(1, new TrackSample(new TrackPose(100, 0), 1));
+        samples.RemoveRange(3, 4);
+        samples.Remap(new Rational(15), new Rational(30));
+
+        Assert.That(samples.Frames, Is.EqualTo(new long[] { 0, 2, 3, 4, 9, 10 }));
+        Assert.That(samples.Values.Select(sample => sample.Pose.X), Is.EqualTo(new float[] { 0, 100, 3, 4, 9, 10 }));
+
+        before.Remap(new Rational(15), new Rational(30));
+        Assert.That(before.Frames, Is.EqualTo(Enumerable.Range(0, 11)), "A copy keeps what it was made from.");
+
+        samples.Remap(new Rational(30), new Rational(15));
+        samples.Clear();
+        samples.Remap(new Rational(15), new Rational(30));
+        Assert.That(samples.Count, Is.Zero);
     }
 
     [Test]

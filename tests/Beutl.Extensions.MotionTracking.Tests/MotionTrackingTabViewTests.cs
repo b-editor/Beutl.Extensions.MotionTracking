@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -5,12 +6,14 @@ using Avalonia.Headless;
 using Avalonia.Headless.NUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Beutl.Extensions.MotionTracking.Editing;
 using Beutl.Extensions.MotionTracking.Properties;
 using Beutl.Extensions.MotionTracking.Tracking;
+using Beutl.Media;
 using Beutl.ProjectSystem;
 
 namespace Beutl.Extensions.MotionTracking.Tests;
@@ -76,6 +79,24 @@ public class MotionTrackingTabViewTests
         }
 
         Assert.That(tab.FrameImage, Is.Not.Null, tab.Status.Value);
+    }
+
+    private static async Task<byte> WaitForBrightness(MotionTrackingTabViewModel tab, byte expected)
+    {
+        for (int i = 0; i < 400 && Brightness(tab) != expected; i++)
+        {
+            await Task.Delay(10);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        return Brightness(tab);
+    }
+
+    // The green of the pixel in the middle of the picture.
+    private static byte Brightness(MotionTrackingTabViewModel tab)
+    {
+        using ILockedFramebuffer buffer = tab.FrameImage!.Lock();
+        return Marshal.ReadByte(buffer.Address, buffer.Size.Height / 2 * buffer.RowBytes + buffer.Size.Width / 2 * 4 + 1);
     }
 
     [AvaloniaTest]
@@ -232,6 +253,37 @@ public class MotionTrackingTabViewTests
 
         Render(window, "details.png");
 
+        window.Close();
+    }
+
+    // Such an edit is often made in the other scene's own editor, which takes this tab off the screen.
+    [AvaloniaTest]
+    public async Task ThePictureFollowsEditsOfASceneTheSourceShowsWhileItIsOnScreen()
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        Scene other = f.AddOtherScene();
+        var white = EditorFixture.AddWhite(other);
+        Element source = f.Add(EditorFixture.Showing(other), MediaTime.Zero, EditorFixture.Frame(10), 0);
+        var tab = f.OpenTab(source);
+        (Window window, MotionTrackingTabView view) = Show(tab);
+        await WaitForFrame(tab);
+        Assert.That(Brightness(tab), Is.EqualTo(255));
+
+        white.Opacity.Value = 0;
+        Assert.That(await WaitForBrightness(tab, 0), Is.Zero);
+
+        window.Content = null;
+        white.Opacity.Value = 100;
+        for (int i = 0; i < 20; i++)
+        {
+            await Task.Delay(10);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        Assert.That(Brightness(tab), Is.Zero, "Nobody sees the picture.");
+        window.Content = view;
+        Assert.That(await WaitForBrightness(tab, 255), Is.EqualTo(255));
         window.Close();
     }
 
@@ -491,8 +543,18 @@ public class MotionTrackingTabViewTests
         window.MouseMove(spot);
         window.MouseDown(spot, MouseButton.Left);
         window.MouseUp(spot, MouseButton.Left);
-        window.MouseDown(spot, MouseButton.Left);
-        window.MouseUp(spot, MouseButton.Left);
+        Assert.That(tab.Trackers, Has.Count.EqualTo(1), "One click adds nothing.");
+
+        // The window counts clicks by the clock, and on a slow run a second one comes too late to make a double click.
+        canvas.RaiseEvent(new PointerPressedEventArgs(
+            canvas,
+            new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, isPrimary: true),
+            window,
+            spot,
+            timestamp: 0,
+            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+            KeyModifiers.None,
+            clickCount: 2));
         Dispatcher.UIThread.RunJobs();
 
         Assert.That(tab.Trackers, Has.Count.EqualTo(2));

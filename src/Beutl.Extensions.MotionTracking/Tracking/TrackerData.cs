@@ -1,3 +1,5 @@
+using Beutl.Media;
+
 namespace Beutl.Extensions.MotionTracking.Tracking;
 
 /// <summary>A tracked pose in a frame and how well it matched. A pose placed by hand has a confidence of 1.</summary>
@@ -7,6 +9,11 @@ public readonly record struct TrackSample(TrackPose Pose, float Confidence);
 public sealed class TrackSamples
 {
     private readonly SortedList<long, TrackSample> _samples = [];
+
+    // The samples that a change of the frame rate put on a frame, in time order, with the times they were taken at. Only
+    // the last of them is the frame's sample, but the next change moves them all from their own times, so that undoing a
+    // change puts each one back where it was.
+    private readonly Dictionary<long, (MediaTime Time, TrackSample Sample)[]> _moved = [];
 
     public int Count => _samples.Count;
 
@@ -20,17 +27,45 @@ public sealed class TrackSamples
 
     public bool TryGet(long frame, out TrackSample sample) => _samples.TryGetValue(frame, out sample);
 
-    public void Set(long frame, TrackSample sample) => _samples[frame] = sample;
-
-    public void Clear() => _samples.Clear();
-
-    // Moves each sample to the frame the function gives for its own. Of samples that land on one frame, the last stays.
-    public void Remap(Func<long, long> frameOf)
+    public void Set(long frame, TrackSample sample)
     {
-        KeyValuePair<long, TrackSample>[] samples = [.. _samples];
+        _moved.Remove(frame);
+        _samples[frame] = sample;
+    }
+
+    public void Clear()
+    {
+        _moved.Clear();
         _samples.Clear();
-        foreach ((long frame, TrackSample sample) in samples)
-            _samples[frameOf(frame)] = sample;
+    }
+
+    /// <summary>The samples as they are now, which later changes do not reach.</summary>
+    public TrackSamples Copy()
+    {
+        var copy = new TrackSamples();
+        foreach ((long frame, TrackSample sample) in _samples)
+            copy._samples.Add(frame, sample);
+        foreach ((long frame, (MediaTime, TrackSample)[] moved) in _moved)
+            copy._moved.Add(frame, moved);
+        return copy;
+    }
+
+    /// <summary>Moves the samples from the frames of one frame rate to those of another that show the same times.</summary>
+    public void Remap(Rational from, Rational to)
+    {
+        (MediaTime Time, TrackSample Sample)[] samples =
+        [
+            .. _samples.SelectMany(pair => _moved.TryGetValue(pair.Key, out (MediaTime, TrackSample)[]? moved)
+                ? moved
+                : [(MediaTime.FromFrames(pair.Key, from), pair.Value)]),
+        ];
+        Clear();
+        foreach (IGrouping<long, (MediaTime Time, TrackSample Sample)> frame in
+                 samples.GroupBy(sample => sample.Time.ToFrame(to, MidpointRounding.AwayFromZero)))
+        {
+            _moved.Add(frame.Key, [.. frame]);
+            _samples.Add(frame.Key, frame.Last().Sample);
+        }
     }
 
     /// <summary>Removes the samples between two frames, inclusive.</summary>
@@ -42,7 +77,10 @@ public sealed class TrackSamples
             if (frame < first)
                 break;
             if (frame <= last)
+            {
+                _moved.Remove(frame);
                 _samples.RemoveAt(i);
+            }
         }
     }
 
