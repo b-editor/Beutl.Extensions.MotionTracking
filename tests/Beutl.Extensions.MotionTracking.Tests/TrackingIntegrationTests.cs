@@ -163,6 +163,43 @@ public class TrackingIntegrationTests
         async Task<float> Brightness() => (await tab.ReadLumaAsync(0, CancellationToken.None)).Pixels.Average();
     }
 
+    // A placed scene can give its inputs values of its own, which the frames show instead of the scene's.
+    [AvaloniaTest]
+    public async Task FramesShowTheValueAPlacedSceneGivesToAnInput()
+    {
+        HeadlessScene.EnsureAvailable();
+        using var f = new EditorFixture();
+        Scene other = f.AddOtherScene();
+        RectShape white = EditorFixture.AddWhite(other);
+        var input = new SceneInput { PropertyNames = { nameof(RectShape.Opacity) } };
+        input.Holder.Value = new RectShape();
+        other.Inputs.Add(input);
+        white.Opacity.Expression = new ReferenceExpression<float>(input.Holder.Value.Id.Value, nameof(RectShape.Opacity));
+        SceneDrawable placed = EditorFixture.Showing(other);
+        var tab = f.OpenTab(f.Add(placed, MediaTime.Zero, EditorFixture.Frame(10), 0));
+
+        float before = await Brightness();
+        var holder = new RectShape { Opacity = { Value = 0 } };
+        var value = new SceneInputValue { InputId = { Value = input.Id.Value }, PropertyNames = { nameof(RectShape.Opacity) } };
+        value.Holder.Value = holder;
+        placed.InputValues.Add(value);
+        float added = await Brightness();
+        holder.Opacity.Value = 100;
+        float changed = await Brightness();
+        holder.Opacity.Value = 0;
+        float changedBack = await Brightness();
+        placed.InputValues.Remove(value);
+        float removed = await Brightness();
+
+        Assert.That(before, Is.GreaterThan(250));
+        Assert.That(added, Is.LessThan(1));
+        Assert.That(changed, Is.GreaterThan(250));
+        Assert.That(changedBack, Is.LessThan(1));
+        Assert.That(removed, Is.GreaterThan(250));
+
+        async Task<float> Brightness() => (await tab.ReadLumaAsync(0, CancellationToken.None)).Pixels.Average();
+    }
+
     [AvaloniaTest]
     public async Task FramesShowAChangeInsideASceneANodeGraphShows()
     {
