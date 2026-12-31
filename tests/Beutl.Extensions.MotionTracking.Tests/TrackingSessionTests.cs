@@ -124,12 +124,12 @@ public class TrackingSessionTests
     }
 
     [Test]
-    public void CancellingLeavesNoFrameOpen()
+    public async Task CancellingLeavesNoFrameOpen()
     {
         var source = new FakeSource(frame => new TrackPose(100 + frame, 120));
         using var cancellation = new CancellationTokenSource();
 
-        Assert.CatchAsync<OperationCanceledException>(() => TrackingSession.RunAsync(
+        await Assert.CatchAsync<OperationCanceledException>(() => TrackingSession.RunAsync(
             source,
             [Start(100, 120)],
             0,
@@ -145,14 +145,14 @@ public class TrackingSessionTests
     }
 
     [Test]
-    public void AFrameThatCannotBeReadEndsTheRun()
+    public async Task AFrameThatCannotBeReadEndsTheRun()
     {
         var source = new FakeSource(frame => new TrackPose(100 + frame, 120))
         {
             Fail = frame => frame == 4 ? new IOException("decoder failed") : null,
         };
 
-        IOException? exception = Assert.CatchAsync<IOException>(() => TrackingSession.RunAsync(
+        IOException? exception = await Assert.CatchAsync<IOException>(() => TrackingSession.RunAsync(
             source,
             [Start(100, 120)],
             0,
